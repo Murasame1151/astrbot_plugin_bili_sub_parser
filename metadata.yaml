@@ -1,0 +1,12 @@
+name: astrbot_plugin_bili_sub_parser
+display_name: BiliBili 订阅解析
+desc: 哔哩哔哩 UP 主动态与直播订阅监控插件，支持联动兼容解析插件解析发送视频/图文/专栏，转发与直播保留原生卡片推送。
+help: 输入 /bili_sub <UID> 订阅 UP 主，/bili_sub_test <UID> 测试联动解析推送，/bili_sub_status 查看状态。
+version: v1.0.0
+author: Murasame1151
+repo: https://github.com/Murasame1151/astrbot_plugin_bili_sub_parser
+astrbot_version: ">=4.26.0"
+support_platforms:
+  - aiocqhttp
+  - telegram
+  - weixin_oc

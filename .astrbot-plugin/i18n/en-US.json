@@ -1,0 +1,104 @@
+{
+  "metadata": {
+    "display_name": "Bilibili Sub Parser",
+    "short_desc": "Bilibili UP subscription monitor with optional parser plugin integration",
+    "desc": "Monitors Bilibili UP dynamics and live status based on astrbot_plugin_bilibili's subscription logic, optionally delegating video/draw/article pushes to a compatible parser plugin with native fallback, while keeping native rendering for reposts and live notifications."
+  },
+  "pages": {
+    "subscription-manager": {
+      "title": "Subscription Manager",
+      "description": "View, filter, and maintain Bilibili uploader subscriptions."
+    }
+  },
+  "config": {
+    "enable_parser_push": {
+      "description": "Enable Parser Push",
+      "hint": "Delegate video, draw/word, and article subscription updates to an installed compatible parser plugin, with optional native fallback."
+    },
+    "parser_push_types": {
+      "description": "Dynamic Types for Parser",
+      "hint": "Select which dynamic types are sent via parser (video, draw, article). Reposts and live notifications always use native rendering."
+    },
+    "parser_send_header": {
+      "description": "Send Update Header Before Parser",
+      "hint": "Send a brief notification header with uploader action, original link, and @mentions before parser output."
+    },
+    "parser_fallback_to_native": {
+      "description": "Fallback to Native Push on Error",
+      "hint": "Automatically fall back to native card/plain push if parser is unavailable or fails."
+    },
+    "reuse_parser_credential": {
+      "description": "Reuse Parser Bilibili Credential",
+      "hint": "Prefer reusing the Bilibili login credential from the linked parser plugin, falling back to /bili_login or sessdata."
+    },
+    "parser_plugin_name": {
+      "description": "Parser Plugin Name",
+      "hint": "Optional unique plugin name of a compatible parser plugin. Leave blank to auto-discover."
+    },
+    "sessdata": {
+      "description": "Bilibili SESSDATA (Fallback)",
+      "hint": "Fallback Bilibili SESSDATA cookie when neither parser credential nor /bili_login is used."
+    },
+    "proxy": {
+      "description": "Proxy",
+      "hint": "Proxy address for Bilibili subscription polling API requests. Leave blank to avoid modifying global proxy settings."
+    },
+    "interval_secs": {
+      "description": "Polling Interval (seconds)",
+      "hint": "Detection interval per uploader in seconds. Default: 300s."
+    },
+    "task_gap_secs": {
+      "description": "Task Gap (seconds)",
+      "hint": "Minimum interval between consecutive uploader tasks in seconds."
+    },
+    "only_push_after_startup": {
+      "description": "Only Push Updates After Startup",
+      "hint": "When enabled, records plugin startup timestamp and skips pushing dynamics/live sessions started before startup while still advancing watermarks."
+    },
+    "reconnect_silent": {
+      "description": "Reconnect Silence",
+      "hint": "Stay silent for a period on startup after prolonged downtime to avoid push floods."
+    },
+    "rai": {
+      "description": "Native Render as Image",
+      "hint": "Render reposts, live notifications, subscription confirmations, and fallback pushes as HTML card images."
+    },
+    "renderer_template": {
+      "description": "Native Renderer Template",
+      "hint": "Select card rendering style for native pushes.",
+      "labels": ["Classic", "Bili-Pink", "Simple"]
+    },
+    "node": {
+      "description": "Native Forward Message Mode",
+      "hint": "Send native push notifications as forwarded message nodes."
+    },
+    "dynamic_limit": {
+      "description": "Max Dynamics Per Push",
+      "hint": "Maximum number of dynamics pushed per uploader per polling cycle."
+    },
+    "recent_dynamic_cache": {
+      "description": "Dedup Cache Size",
+      "hint": "Size of the recent_ids deduplication cache."
+    },
+    "render_cache_limit": {
+      "description": "Parse & Render Cache Limit",
+      "hint": "Maximum cached parse/render results shared across multiple subscribed sessions."
+    },
+    "plain_push_template": {
+      "description": "Plain Text Push Template",
+      "hint": "Message template for non-image native push mode."
+    },
+    "plain_push_forward_template": {
+      "description": "Plain Text Forward Template",
+      "hint": "Forward content template for non-image native push mode."
+    },
+    "enable_ai_summary": {
+      "description": "AI Summary",
+      "hint": "Generate an LLM summary after each dynamic push."
+    },
+    "ai_summary_prompt": {
+      "description": "AI Summary Prompt",
+      "hint": "Optional custom prompt template for AI summaries using {content}."
+    }
+  }
+}
