@@ -7,7 +7,7 @@
 `astrbot_plugin_bili_sub_parser`
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
-[![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.26.0-orange.svg)](https://github.com/AstrBotDevs/AstrBot)
+[![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.29.0-orange.svg)](https://github.com/AstrBotDevs/AstrBot)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
 
 </div>
@@ -43,7 +43,7 @@
 
 ### 运行要求
 
-1. AstrBot 版本 `>= 4.26.0`（支持插件 Web 管理页面）。
+1. AstrBot 版本 `>= 4.29.0`（支持新版插件视图 `views/` 与 `AstrBotPluginView` 管理页面）。
 2. 若此前安装过原版 `astrbot_plugin_bilibili`，建议先停用或卸载，以免订阅指令（`/bili_sub` 等）重名冲突。
 
 ### 推荐搭配（可选）

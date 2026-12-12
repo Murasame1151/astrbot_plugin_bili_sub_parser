@@ -3,7 +3,7 @@ import os
 from typing import Any, Dict
 
 from astrbot.api import logger
-from astrbot.api.all import Star
+from astrbot.api.star import Star
 
 from ..core.constant import (
     BANNER_PATH,

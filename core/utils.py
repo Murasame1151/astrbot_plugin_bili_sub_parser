@@ -8,7 +8,6 @@ from urllib.parse import urlparse
 import qrcode
 import qrcode.constants
 from astrbot.api import logger
-from astrbot.api.all import *
 from PIL import Image as PILImage
 
 

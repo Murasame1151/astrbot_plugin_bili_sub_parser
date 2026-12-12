@@ -15,10 +15,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from astrbot.api import AstrBotConfig, logger
-from astrbot.api.all import *
 from astrbot.api.event import AstrMessageEvent, MessageChain, MessageEventResult
 from astrbot.api.event.filter import PermissionType, command, permission_type
 from astrbot.api.message_components import Image, Plain
+from astrbot.api.star import Context, Star
 from astrbot.api.web import error_response, json_response, request
 from astrbot.core.star.filter.command import GreedyStr
 
@@ -63,13 +63,6 @@ from .services.subscription_page_service import SubscriptionPageService
 from .services.subscription_service import SubscriptionService
 
 
-@register(
-    PLUGIN_NAME,
-    "Murasame1151",
-    "B站 UP 主动态/直播订阅监控，支持联动兼容解析插件发送，转发与直播保留原生卡片推送",
-    "1.0.0",
-    "https://github.com/Murasame1151/astrbot_plugin_bili_sub_parser",
-)
 class Main(Star):
     def __init__(self, context: Context, config: AstrBotConfig) -> None:
         super().__init__(context)

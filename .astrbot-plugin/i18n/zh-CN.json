@@ -4,10 +4,10 @@
     "short_desc": "B站 UP 主动态/直播订阅监控，联动 parser 解析发送",
     "desc": "基于 astrbot_plugin_bilibili 的订阅轮询与过滤机制构建，视频/图文/专栏支持联动兼容解析插件解析发送，未安装时可自动降级为原生推送，转发与直播保留原生卡片推送。"
   },
-  "pages": {
+  "views": {
     "subscription-manager": {
       "title": "订阅管理",
-      "description": "集中查看、筛选和维护 Bilibili UP 主订阅规则。"
+      "description": "集中查看、筛选和维护 Bilibili UP 主订阅规则，支持解析联动与登录态检测。"
     }
   },
   "config": {

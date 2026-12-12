@@ -4,10 +4,10 @@
     "short_desc": "Bilibili UP subscription monitor with optional parser plugin integration",
     "desc": "Monitors Bilibili UP dynamics and live status based on astrbot_plugin_bilibili's subscription logic, optionally delegating video/draw/article pushes to a compatible parser plugin with native fallback, while keeping native rendering for reposts and live notifications."
   },
-  "pages": {
+  "views": {
     "subscription-manager": {
       "title": "Subscription Manager",
-      "description": "View, filter, and maintain Bilibili uploader subscriptions."
+      "description": "View, filter, and maintain Bilibili uploader subscriptions, with parser linkage and login diagnostics."
     }
   },
   "config": {

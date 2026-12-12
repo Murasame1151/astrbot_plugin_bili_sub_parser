@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const bridge = window.AstrBotPluginPage;
+  const bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
   const $ = (selector) => document.querySelector(selector);
   const state = { subscriptions: [], selectedUmo: null, search: "", sessionSearch: "", upCache: new Map(), editing: null, returnFocus: null, confirmAction: null, logoFile: null, logoPreviewUrl: "" };
   const typeNames = {
@@ -31,7 +31,7 @@
   }
 
   function apiGet(route) {
-    if (!bridge || typeof bridge.apiGet !== "function") throw new Error("AstrBot Plugin Page bridge 不可用。");
+    if (!bridge || typeof bridge.apiGet !== "function") throw new Error("AstrBot Plugin View bridge 不可用。");
     return bridge.apiGet(route);
   }
 
@@ -41,7 +41,7 @@
   }
 
   function apiPost(route, payload) {
-    if (!bridge || typeof bridge.apiPost !== "function") throw new Error("AstrBot Plugin Page bridge 不可用。");
+    if (!bridge || typeof bridge.apiPost !== "function") throw new Error("AstrBot Plugin View bridge 不可用。");
     return bridge.apiPost(route, payload);
   }
 
