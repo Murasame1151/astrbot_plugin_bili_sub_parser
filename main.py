@@ -17,7 +17,6 @@ from typing import Any, Dict, List, Optional, Tuple
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, MessageChain, MessageEventResult
 from astrbot.api.event.filter import PermissionType, command, permission_type
-from astrbot.api.message_components import Image, Plain
 from astrbot.api.star import Context, Star
 from astrbot.api.web import error_response, json_response, request
 from astrbot.core.star.filter.command import GreedyStr
@@ -47,13 +46,8 @@ from .core.credential_lifecycle import (
     CredentialRefreshStatus,
 )
 from .core.data_manager import DataManager
-from .core.models import RenderPayload, SubscriptionRecord
-from .core.utils import (
-    create_qrcode,
-    image_to_base64,
-    is_valid_umo,
-    parse_bilibili_uid,
-)
+from .core.models import LastMatchedMessage, SubscriptionRecord
+from .core.utils import is_valid_umo, parse_bilibili_uid
 from .services.dispatcher import SubscriptionNotificationDispatcher
 from .services.listener import DynamicListener
 from .services.logo_service import LogoService
@@ -104,6 +98,8 @@ class Main(Star):
         self._credential_source: str = "none"
         self._active_credential_snapshot: Optional[Dict[str, Any]] = None
         self._last_credential_check: Optional[Dict[str, Any]] = None
+        self._preview_dyn_cache: Dict[int, Tuple[float, Optional[Dict[str, Any]]]] = {}
+        self._preview_fetch_sem = asyncio.Semaphore(4)
         self.bili_client = BiliClient(proxy=self.proxy)
         self._sync_credential_sync()
 
@@ -131,6 +127,7 @@ class Main(Star):
             data_manager=self.data_manager,
             bili_client=self.bili_client,
             parse_dynamics=self.dynamic_listener._parse_and_filter_dynamics,
+            extract_last_matched=self.dynamic_listener.find_latest_matched_message,
         )
         self.subscription_page_service = SubscriptionPageService(
             data_manager=self.data_manager,
@@ -244,6 +241,18 @@ class Main(Star):
             self.page_delete_subscription,
             ["POST"],
             "Delete Bilibili subscription from Plugin Page",
+        )
+        self.context.register_web_api(
+            f"/{plugin_name}/subscriptions/previews",
+            self.page_fetch_subscription_previews,
+            ["POST"],
+            "Fetch latest matching dynamic preview for subscriptions in Plugin Page",
+        )
+        self.context.register_web_api(
+            f"/{plugin_name}/subscriptions/test",
+            self.page_test_subscription,
+            ["POST"],
+            "Trigger test push for a Bilibili subscription from Plugin Page",
         )
         self.context.register_web_api(
             f"/{plugin_name}/sessions/delete-all",
@@ -425,6 +434,175 @@ class Main(Star):
             return error_response("未找到指定会话。", status_code=404)
         return json_response({"deleted": True})
 
+    async def _fetch_dynamics_for_preview(
+        self, uid: int, *, force: bool = False, ttl_secs: float = 60.0
+    ) -> Optional[Dict[str, Any]]:
+        now = time.monotonic()
+        if not force:
+            cached = self._preview_dyn_cache.get(uid)
+            if cached is not None and (now - cached[0]) < ttl_secs and cached[1]:
+                return cached[1]
+        async with self._preview_fetch_sem:
+            dyn = await self.bili_client.get_latest_dynamics(uid)
+        if dyn:
+            self._preview_dyn_cache[uid] = (time.monotonic(), dyn)
+            if len(self._preview_dyn_cache) > 128:
+                oldest_uid = min(
+                    self._preview_dyn_cache,
+                    key=lambda key: self._preview_dyn_cache[key][0],
+                )
+                self._preview_dyn_cache.pop(oldest_uid, None)
+        return dyn
+
+    async def page_fetch_subscription_previews(self):
+        """按会话批量拉取并计算各 UP 主符合条件的上一条动态及时间（无论是否已推送）。"""
+        payload = await request.json(default={})
+        if not isinstance(payload, dict):
+            return error_response("请求体必须是 JSON 对象。")
+
+        raw_umo = str(payload.get("umo", "") or "").strip()
+        if len(raw_umo) > 300 or not is_valid_umo(raw_umo):
+            return error_response("UMO 格式无效。")
+
+        force = bool(payload.get("force", False))
+        raw_uid = payload.get("uid")
+        target_uid: Optional[int] = None
+        if raw_uid is not None and str(raw_uid).strip():
+            try:
+                target_uid = parse_bilibili_uid(raw_uid)
+            except (TypeError, ValueError) as exc:
+                return error_response(str(exc))
+
+        await self._sync_credential_async()
+        records = list(self.data_manager.get_subscriptions_by_user(raw_umo) or [])
+        if target_uid is not None:
+            records = [rec for rec in records if rec.uid == target_uid]
+
+        unique_uids = list(dict.fromkeys(rec.uid for rec in records))
+        dyn_map: Dict[int, Optional[Dict[str, Any]]] = {}
+        if unique_uids:
+            fetched_list = await asyncio.gather(
+                *(
+                    self._fetch_dynamics_for_preview(uid, force=force)
+                    for uid in unique_uids
+                ),
+                return_exceptions=True,
+            )
+            for uid, result in zip(unique_uids, fetched_list):
+                if isinstance(result, Exception):
+                    logger.warning(f"拉取 UP 主 {uid} 预览动态失败: {result}")
+                    dyn_map[uid] = None
+                else:
+                    dyn_map[uid] = result
+
+        previews: Dict[str, Dict[str, Any]] = {}
+        for rec in records:
+            dyn = dyn_map.get(rec.uid)
+            fetched = bool(dyn)
+            if dyn:
+                matched = self.dynamic_listener.find_latest_matched_message(dyn, rec)
+                if matched:
+                    await self.data_manager.update_last_matched(
+                        raw_umo, rec.uid, matched, only_if_newer=True
+                    )
+            latest_rec = self.data_manager.get_subscription(raw_umo, rec.uid) or rec
+            previews[str(rec.uid)] = {
+                "fetched": fetched,
+                "last_matched": (
+                    latest_rec.last_matched.to_dict()
+                    if latest_rec.last_matched
+                    else None
+                ),
+            }
+
+        return json_response({"umo": raw_umo, "previews": previews})
+
+    async def _run_subscription_test(
+        self, sub_user: str, uid_int: int
+    ) -> Tuple[bool, str, Optional[LastMatchedMessage]]:
+        """拉取指定 UP 主最新动态并按当前订阅过滤规则执行一次测试推送（不修改水位线/不保存新订阅）。"""
+        await self._sync_credential_async()
+
+        dyn = await self.bili_client.get_latest_dynamics(uid_int)
+        if not dyn:
+            return False, "未获取到动态数据，请稍后重试。", None
+
+        self._preview_dyn_cache[uid_int] = (time.monotonic(), dyn)
+
+        existing = self.data_manager.get_subscription(sub_user, uid_int)
+        sub_data = existing or SubscriptionRecord(uid=uid_int)
+        matched_result = self.dynamic_listener.find_latest_matched_dynamic(
+            dyn, sub_data
+        )
+        if not matched_result or not matched_result.has_payload():
+            return (
+                False,
+                "没有可用于测试推送的动态（可能都被过滤掉，或动态类型暂不支持）。",
+                None,
+            )
+
+        matched_msg = self.dynamic_listener.build_matched_message_from_result(
+            matched_result
+        )
+        if existing and matched_msg:
+            await self.data_manager.update_last_matched(
+                sub_user, uid_int, matched_msg, only_if_newer=True
+            )
+
+        if self.notification_dispatcher.is_silent_now("dynamic"):
+            return (
+                False,
+                "当前处于重连静默期，测试推送被静默策略拦截，请稍后再试。",
+                matched_msg,
+            )
+
+        # 测试时忽略 last / recent_ids，确保走完整 parser 联动 / 原生推送流程
+        test_record = SubscriptionRecord(
+            uid=uid_int,
+            filter_types=list(sub_data.filter_types),
+            filter_regex=list(sub_data.filter_regex),
+            include_regex=list(sub_data.include_regex),
+            live_atall=sub_data.live_atall,
+            at_all=sub_data.at_all,
+            at_sub_users=list(sub_data.at_sub_users),
+        )
+        await self.dynamic_listener._handle_new_dynamic(
+            sub_user, matched_result.payload, None, sub_data=test_record
+        )
+        return True, "测试推送已发送到目标会话。", matched_msg
+
+    async def page_test_subscription(self):
+        """在订阅管理页面对指定会话与 UP 主执行一次测试推送（同 bili_sub_test）。"""
+        payload = await request.json(default={})
+        if not isinstance(payload, dict):
+            return error_response("请求体必须是 JSON 对象。")
+        try:
+            valid_umo, valid_uid = self.subscription_page_service._parse_identifier(
+                payload.get("umo"), payload.get("uid")
+            )
+        except (TypeError, ValueError) as exc:
+            return error_response(str(exc))
+
+        try:
+            ok, message, matched = await self._run_subscription_test(
+                valid_umo, valid_uid
+            )
+        except Exception as exc:
+            logger.exception("订阅管理页面执行测试推送失败")
+            return error_response(
+                f"测试推送失败：{type(exc).__name__}", status_code=500
+            )
+
+        if not ok:
+            return error_response(message)
+        return json_response(
+            {
+                "sent": True,
+                "message": message,
+                "last_matched": matched.to_dict() if matched else None,
+            }
+        )
+
     def _start_tasks(self):
         """启动或重启后台任务。"""
         if hasattr(self, "dynamic_listener_task") and self.dynamic_listener_task:
@@ -553,75 +731,6 @@ class Main(Star):
             unat_sub,
         )
 
-    @staticmethod
-    def _build_filter_desc(
-        filter_types: List[str],
-        filter_regex: List[str],
-        live_atall: bool,
-        at_all: bool = False,
-        at_sub_users_len: int = 0,
-        include_regex: Optional[List[str]] = None,
-    ) -> str:
-        filter_desc = ""
-        if filter_types:
-            filter_desc += f"<br>过滤类型: {', '.join(filter_types)}"
-        if include_regex:
-            filter_desc += f"<br>白名单正则: {include_regex}"
-        if filter_regex:
-            filter_desc += f"<br>过滤正则: {filter_regex}"
-        if live_atall:
-            filter_desc += "<br>直播开播@全体: 开启"
-        else:
-            filter_desc += "<br>直播开播@全体: 关闭"
-        if at_all:
-            filter_desc += "<br>@全体成员: 开启"
-        else:
-            filter_desc += "<br>@全体成员: 关闭"
-        filter_desc += f"<br>@特定订阅者人数: {at_sub_users_len}"
-        return filter_desc
-
-    def _build_subscription_payload(
-        self,
-        uid: int,
-        name: str,
-        sex: str,
-        avatar: str,
-        mid: int,
-        filter_desc: str,
-    ) -> RenderPayload:
-        link = f"https://space.bilibili.com/{mid}"
-        return RenderPayload(
-            uid=str(uid),
-            name="AstrBot",
-            avatar=image_to_base64(self.logo_service.get_active_path()),
-            text=f"📣 订阅成功！<br>UP 主: {name} | 性别: {sex}{filter_desc}",
-            image_urls=[avatar] if avatar else [],
-            url=link,
-            qrcode=create_qrcode(link),
-        )
-
-    async def _send_subscription_result(
-        self, event: AstrMessageEvent, payload: RenderPayload, avatar: str
-    ) -> MessageEventResult | None:
-        text = "\n".join(filter(None, payload.text.split("<br>")))
-        if self.rai:
-            img_path = await self.renderer.render_dynamic(payload)
-            if img_path:
-                await event.send(
-                    MessageChain().file_image(img_path).message(payload.url)
-                )
-                return None
-            msg = "渲染图片失败了 (´;ω;`)"
-            chain = MessageChain().message(msg).message(text)
-            if avatar:
-                chain = chain.url_image(avatar)
-            await event.send(chain)
-            return None
-        chain = [Plain(text)]
-        if avatar:
-            chain.append(Image.fromURL(avatar))
-        return MessageEventResult(chain=chain, use_t2i_=False)
-
     async def _apply_subscription(
         self,
         sub_user: str,
@@ -731,43 +840,6 @@ class Main(Star):
             "⚠️ 服务端注销未成功（凭据可能已失效），已清除本插件本地保存的凭据。"
         )
 
-    @command("bili_sub_status", alias={"订阅状态"})
-    @permission_type(PermissionType.ADMIN)
-    async def bili_sub_status(self, event: AstrMessageEvent):
-        """查看订阅监听器、凭据来源与 parser 联动状态。"""
-        await self._sync_credential_async()
-        task = getattr(self, "dynamic_listener_task", None)
-        listener_running = bool(task and not task.done())
-        parser_status = self.parser_bridge.get_status()
-        active_parser_name = parser_status["parser_plugin_name"]
-        api_mode = parser_status.get("parser_api_mode", "none")
-        mode_labels = {
-            "v2_service": "v2 service",
-            "v1_legacy": "v1",
-        }
-        mode_suffix = f" / {mode_labels[api_mode]}" if api_mode in mode_labels else ""
-        source_labels = {
-            "parser": f"复用 {active_parser_name}",
-            "local_qr": "本插件独立扫码 (/bili_login)",
-            "local_sessdata": "本插件配置 sessdata",
-            "none": "未配置",
-        }
-        startup_time_str = time.strftime(
-            "%Y-%m-%d %H:%M:%S", time.localtime(self.dynamic_listener.startup_ts)
-        )
-        lines = [
-            "📊 BiliBili 订阅解析状态",
-            f"- 监听任务: {'运行中' if listener_running else '未运行'}",
-            f"- 登录凭据: {source_labels.get(self._credential_source, self._credential_source)}",
-            f"- 仅推送启用后更新: {'开启' if self.dynamic_listener.only_push_after_startup else '关闭'}（基线: {startup_time_str}）",
-            f"- 联动解析开关: {'开启' if self.dynamic_listener.enable_parser_push else '关闭'}",
-            f"- 解析插件 ({active_parser_name}{mode_suffix}): "
-            f"{'已就绪' if parser_status['bilibili_parser_ready'] else ('已发现但B站解析器未就绪' if parser_status['parser_plugin_found'] else '未检测到（将使用原生推送）')}",
-            f"- 交由 parser 的类型: {', '.join(sorted(self.dynamic_listener.parser_dynamic_types)) or '无'}",
-            f"- 解析失败降级原生推送: {'开启' if self.dynamic_listener.parser_fallback_to_native else '关闭'}",
-        ]
-        return MessageEventResult().message("\n".join(lines))
-
     @command("bili_card_style", alias={"卡片样式"})
     @permission_type(PermissionType.ADMIN)
     async def switch_style(self, event: AstrMessageEvent, style: str | None = None):
@@ -797,100 +869,6 @@ class Main(Star):
         self.cfg.save_config()
         return MessageEventResult().message(
             f"✅ 已切换样式为：{info['name']} ({style})"
-        )
-
-    @command("bili_sub", alias={"订阅动态"})
-    async def dynamic_sub(self, event: AstrMessageEvent, uid: str, input: GreedyStr):
-        await self._sync_credential_async()
-        (
-            filter_types,
-            filter_regex,
-            include_regex,
-            live_atall,
-            at_all,
-            at_sub,
-            unat_sub,
-        ) = self._parse_sub_args(input)
-
-        if (at_all or live_atall) and not event.is_admin():
-            if event.role not in ("admin", "owner", "founder"):
-                return MessageEventResult().message(
-                    "权限不足：只有管理员可以设置 @全体成员 相关选项。"
-                )
-
-        sub_user = event.unified_msg_origin
-        if not uid.isdigit():
-            return MessageEventResult().message("UID 格式错误")
-        uid_int = int(uid)
-
-        inherit_filters = False
-        if (
-            not filter_types
-            and not filter_regex
-            and not include_regex
-            and (at_all or at_sub or unat_sub)
-        ):
-            inherit_filters = True
-
-        add_sub_users = [event.get_sender_id()] if at_sub else None
-        rm_sub_users = [event.get_sender_id()] if unat_sub else None
-
-        warning = ""
-        if (at_all or live_atall) and getattr(event, "get_group_id", lambda: None)():
-            permit_atall = await self.dynamic_listener._check_atall_permission(
-                sub_user, True
-            )
-            if not permit_atall:
-                warning = "\n⚠️ 注意：机器人目前在本会话无 @全体成员 的权限，此项设置可能不会生效（请给予机器人管理员权限）。"
-
-        updated, update_msg = await self._apply_subscription(
-            sub_user,
-            uid_int,
-            filter_types,
-            filter_regex,
-            live_atall,
-            at_all=at_all if at_all else None,
-            add_sub_users=add_sub_users,
-            rm_sub_users=rm_sub_users,
-            inherit_filters=inherit_filters,
-            include_regex=include_regex,
-        )
-        if updated:
-            if warning:
-                update_msg += warning
-            return MessageEventResult().message(update_msg)
-
-        try:
-            usr_info, msg = await self.bili_client.get_user_info(int(uid))
-        except Exception as e:
-            logger.error(f"获取用户信息失败: {e}")
-            return MessageEventResult().message("订阅成功，但获取 UP 主信息失败。")
-        if not usr_info:
-            return MessageEventResult().message(
-                f"订阅成功，但获取 UP 主信息失败: {msg}"
-            )
-
-        filter_desc = self._build_filter_desc(
-            filter_types,
-            filter_regex,
-            live_atall,
-            at_all=at_all,
-            at_sub_users_len=len(add_sub_users or []),
-            include_regex=include_regex,
-        )
-        if warning:
-            filter_desc += warning.replace("\n", "<br>")
-
-        payload = self._build_subscription_payload(
-            uid_int,
-            str(usr_info.get("name", "Unknown")),
-            str(usr_info.get("sex", "保密")),
-            str(usr_info.get("face", "")),
-            int(usr_info.get("mid", uid_int)),
-            filter_desc,
-        )
-        return await self._send_subscription_result(
-            event, payload, str(usr_info.get("face", ""))
         )
 
     @command("bili_sub_list", alias={"订阅列表"})
@@ -1081,51 +1059,15 @@ class Main(Star):
     @command("bili_sub_test", alias={"订阅测试"})
     async def sub_test(self, event: AstrMessageEvent, uid: str):
         """测试订阅功能：拉取最新动态并走完整 parser 联动 / 原生推送流程（不保存订阅）。"""
-        await self._sync_credential_async()
         sub_user = event.unified_msg_origin
         try:
             uid_int = int(uid)
         except (TypeError, ValueError):
             return MessageEventResult().message("UID 必须是数字。")
 
-        dyn = await self.bili_client.get_latest_dynamics(uid_int)
-        if not dyn:
-            return MessageEventResult().message("未获取到动态数据，请稍后重试。")
-
-        sub_data = self.data_manager.get_subscription(sub_user, uid_int)
-        if not sub_data:
-            sub_data = SubscriptionRecord(uid=uid_int)
-
-        # 测试时忽略 last / recent_ids，确保能抓到最新一条可推送动态进行验证
-        test_record = SubscriptionRecord(
-            uid=uid_int,
-            filter_types=list(sub_data.filter_types),
-            filter_regex=list(sub_data.filter_regex),
-            include_regex=list(sub_data.include_regex),
-            live_atall=sub_data.live_atall,
-            at_all=sub_data.at_all,
-            at_sub_users=list(sub_data.at_sub_users),
-        )
-
-        result_list = self.dynamic_listener._parse_and_filter_dynamics(
-            dyn,
-            test_record,
-        )
-
-        render_data: RenderPayload | None = None
-        for result in result_list or []:
-            if result.has_payload():
-                render_data = result.payload
-                break
-
-        if not render_data:
-            return MessageEventResult().message(
-                "没有可用于测试推送的动态（可能都被过滤掉，或动态类型暂不支持）。"
-            )
-
-        await self.dynamic_listener._handle_new_dynamic(
-            sub_user, render_data, None, sub_data=test_record
-        )
+        ok, message, _ = await self._run_subscription_test(sub_user, uid_int)
+        if not ok:
+            return MessageEventResult().message(message)
         event.stop_event()
 
     async def terminate(self):

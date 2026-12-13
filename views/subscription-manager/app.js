@@ -3,7 +3,7 @@
 
   const bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
   const $ = (selector) => document.querySelector(selector);
-  const state = { subscriptions: [], selectedUmo: null, search: "", sessionSearch: "", upCache: new Map(), editing: null, returnFocus: null, confirmAction: null, logoFile: null, logoPreviewUrl: "" };
+  const state = { subscriptions: [], selectedUmo: null, search: "", sessionSearch: "", upCache: new Map(), previewStatus: new Map(), testingKeys: new Set(), editing: null, returnFocus: null, confirmAction: null, logoFile: null, logoPreviewUrl: "" };
   const typeNames = {
     video: "过滤视频", draw: "过滤图文", article: "过滤专栏",
     forward: "过滤转发", lottery: "过滤抽奖", live: "过滤直播",
@@ -11,6 +11,14 @@
   }; 
 
   const pushTypeNames = { video: "视频", draw: "图文", article: "专栏" };
+  const matchedTypeNames = {
+    DYNAMIC_TYPE_AV: "视频",
+    DYNAMIC_TYPE_DRAW: "图文",
+    DYNAMIC_TYPE_WORD: "文字",
+    DYNAMIC_TYPE_ARTICLE: "专栏",
+    DYNAMIC_TYPE_FORWARD: "转发",
+    LIVE: "直播"
+  };
 
   const elements = {
     connection: $("#connection-state"), loading: $("#loading-state"), table: $("#table-wrap"), empty: $("#empty-state"),
@@ -79,6 +87,40 @@
     });
   }
 
+  function rowKey(umo, uid) {
+    return `${umo}::${uid}`;
+  }
+
+  function normalizeMatched(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const dynId = text(raw.dyn_id, "");
+    const type = text(raw.type, "");
+    const title = text(raw.title, "");
+    const content = text(raw.text, "");
+    const url = text(raw.url, "");
+    const pubTs = Number.isFinite(Number(raw.pub_ts)) ? Math.max(0, Number(raw.pub_ts)) : 0;
+    if (!dynId && !title && !content && !url && !pubTs) return null;
+    return { dynId, type, title, text: content, url, pubTs };
+  }
+
+  function formatMessageTime(ts) {
+    if (!Number.isFinite(Number(ts)) || Number(ts) <= 0) return { short: "时间未知", full: "" };
+    const date = new Date(Number(ts) * 1000);
+    if (Number.isNaN(date.getTime())) return { short: "时间未知", full: "" };
+    const pad = (n) => String(n).padStart(2, "0");
+    const y = date.getFullYear();
+    const m = pad(date.getMonth() + 1);
+    const d = pad(date.getDate());
+    const hh = pad(date.getHours());
+    const mm = pad(date.getMinutes());
+    const ss = pad(date.getSeconds());
+    return { short: `${y}-${m}-${d} ${hh}:${mm}`, full: `${y}-${m}-${d} ${hh}:${mm}:${ss}` };
+  }
+
+  function isSafeHttpUrl(url) {
+    return typeof url === "string" && /^https?:\/\//i.test(url.trim());
+  }
+
   function normalizeRecord(record, fallbackUmo = "") {
     const row = record || {};
     return {
@@ -91,6 +133,7 @@
       atAll: Boolean(row.at_all),
       liveAtall: Boolean(row.live_atall),
       atSubUsers: listOf(row.at_sub_users),
+      lastMatched: normalizeMatched(row.last_matched),
       raw: row
     };
   }
@@ -301,7 +344,7 @@
   function renderTable() {
     const sessionRows = state.subscriptions.filter((row) => row.umo === state.selectedUmo);
     const query = state.search.toLocaleLowerCase();
-    const rows = sessionRows.filter((row) => [row.uid, row.upName, row.includeRegex, row.filterRegex, ...row.filterTypes].join(" ").toLocaleLowerCase().includes(query));
+    const rows = sessionRows.filter((row) => [row.uid, row.upName, row.includeRegex, row.filterRegex, row.lastMatched?.title || "", row.lastMatched?.text || "", ...row.filterTypes].join(" ").toLocaleLowerCase().includes(query));
     elements.caption.textContent = state.selectedUmo || "选择一个会话";
     elements.deleteSession.disabled = !state.selectedUmo || !sessionRows.length;
     elements.resultCount.textContent = state.selectedUmo ? `显示 ${rows.length} / ${sessionRows.length} 条` : "";
@@ -316,6 +359,7 @@
     }
     rows.forEach((row) => {
       const tr = document.createElement("tr");
+      const key = rowKey(row.umo, row.uid);
       const up = document.createElement("td"); const upBox = document.createElement("div"); upBox.className = "up-cell";
       const avatar = document.createElement("span"); avatar.className = "avatar"; avatar.textContent = (row.upName || row.uid || "?").slice(0, 1).toUpperCase();
       const details = document.createElement("div"); const name = document.createElement("strong"); name.textContent = row.upName || "UP 主信息待加载";
@@ -329,10 +373,135 @@
       const regex = document.createElement("td"); regex.className = "muted-cell"; regex.title = regexSummary; regex.textContent = regexSummary || "未设置";
       const alerts = document.createElement("td"); const alertBox = document.createElement("div"); alertBox.className = "chips";
       if (row.atAll) addChip(alertBox, "@全体", "all"); if (row.liveAtall) addChip(alertBox, "开播 @全体", "live"); if (row.atSubUsers.length) addChip(alertBox, `@${row.atSubUsers.length} 人`); if (!alertBox.children.length) addChip(alertBox, "普通推送"); alerts.append(alertBox);
+
+      const matchedTd = document.createElement("td");
+      const matchedBox = document.createElement("div");
+      matchedBox.className = "matched-cell";
+      const previewState = state.previewStatus.get(key);
+      if (row.lastMatched) {
+        const meta = document.createElement("div");
+        meta.className = "matched-meta";
+        const typeLabel = matchedTypeNames[row.lastMatched.type] || "动态";
+        addChip(meta, typeLabel, row.lastMatched.type === "LIVE" ? "live" : "matched-type");
+        const timeInfo = formatMessageTime(row.lastMatched.pubTs);
+        const timeEl = document.createElement("time");
+        timeEl.className = "matched-time";
+        timeEl.textContent = timeInfo.short;
+        if (timeInfo.full) timeEl.title = `发布时间: ${timeInfo.full}`;
+        meta.append(timeEl);
+
+        const displayTitle = row.lastMatched.title || "";
+        const displayText = row.lastMatched.text || "";
+        const headline = displayTitle && displayText && displayText !== displayTitle
+          ? `${displayTitle} · ${displayText}`
+          : (displayTitle || displayText || "（无正文内容）");
+        const tooltip = [displayTitle, displayText].filter(Boolean).join("\n");
+
+        let contentEl;
+        if (isSafeHttpUrl(row.lastMatched.url)) {
+          contentEl = document.createElement("a");
+          contentEl.className = "matched-link";
+          contentEl.href = row.lastMatched.url;
+          contentEl.target = "_blank";
+          contentEl.rel = "noopener noreferrer";
+        } else {
+          contentEl = document.createElement("span");
+          contentEl.className = "matched-text";
+        }
+        contentEl.textContent = headline;
+        if (tooltip) contentEl.title = tooltip;
+        matchedBox.append(meta, contentEl);
+      } else {
+        const emptyMsg = document.createElement("span");
+        emptyMsg.className = "matched-empty";
+        if (previewState === "loading") emptyMsg.textContent = "正在获取最近动态…";
+        else if (previewState === "checked") emptyMsg.textContent = "近期无符合条件的消息";
+        else if (previewState === "error") emptyMsg.textContent = "获取失败，可刷新重试";
+        else emptyMsg.textContent = "暂无记录";
+        matchedBox.append(emptyMsg);
+      }
+      matchedTd.append(matchedBox);
+
       const actions = document.createElement("td"); const actionBox = document.createElement("div"); actionBox.className = "row-actions";
-      [["编辑", "edit"], ["删除", "delete"]].forEach(([label, action]) => { const button = document.createElement("button"); button.type = "button"; button.className = `row-action ${action}`; button.textContent = label; button.dataset.action = action; button.dataset.umo = row.umo; button.dataset.uid = row.uid; actionBox.append(button); }); actions.append(actionBox);
-      tr.append(up, types, regex, alerts, actions); elements.body.append(tr);
+      const isTesting = state.testingKeys.has(key);
+      [
+        [isTesting ? "测试中…" : "测试", "test", "拉取该 UP 主最新一条符合条件的动态并测试推送到当前会话", isTesting],
+        ["编辑", "edit", "编辑订阅规则", false],
+        ["删除", "delete", "删除此条订阅", false]
+      ].forEach(([label, action, title, disabled]) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = `row-action ${action}`;
+        button.textContent = label;
+        button.title = title;
+        button.disabled = Boolean(disabled);
+        button.dataset.action = action;
+        button.dataset.umo = row.umo;
+        button.dataset.uid = row.uid;
+        actionBox.append(button);
+      });
+      actions.append(actionBox);
+      tr.append(up, types, regex, alerts, matchedTd, actions); elements.body.append(tr);
     });
+  }
+
+  async function hydratePreviews(umo = state.selectedUmo, { force = false } = {}) {
+    if (!umo) return;
+    const targets = state.subscriptions.filter((row) => row.umo === umo && row.uid);
+    if (!targets.length) return;
+    let markedLoading = false;
+    targets.forEach((row) => {
+      const key = rowKey(umo, row.uid);
+      if (force || !row.lastMatched) {
+        state.previewStatus.set(key, "loading");
+        markedLoading = true;
+      }
+    });
+    if (markedLoading && umo === state.selectedUmo) renderTable();
+    try {
+      const data = unwrap(await apiPost("subscriptions/previews", { umo, force })) || {};
+      const previews = data.previews || {};
+      state.subscriptions.forEach((row) => {
+        if (row.umo !== umo) return;
+        const info = previews[row.uid];
+        if (!info) return;
+        const key = rowKey(umo, row.uid);
+        row.lastMatched = normalizeMatched(info.last_matched);
+        state.previewStatus.set(key, info.fetched ? "checked" : "error");
+      });
+    } catch (error) {
+      console.error("拉取最近匹配消息失败", error);
+      targets.forEach((row) => {
+        const key = rowKey(umo, row.uid);
+        if (!row.lastMatched) state.previewStatus.set(key, "error");
+      });
+    } finally {
+      if (umo === state.selectedUmo) renderTable();
+    }
+  }
+
+  async function testSubscription(umo, uid) {
+    const key = rowKey(umo, uid);
+    if (state.testingKeys.has(key)) return;
+    state.testingKeys.add(key);
+    renderTable();
+    try {
+      const data = unwrap(await apiPost("subscriptions/test", { umo, uid })) || {};
+      if (data.last_matched) {
+        const matched = normalizeMatched(data.last_matched);
+        state.subscriptions.forEach((row) => {
+          if (row.umo === umo && row.uid === uid) row.lastMatched = matched;
+        });
+        state.previewStatus.set(key, "checked");
+      }
+      toast(data.message || `已触发 UID ${uid} 的测试推送。`);
+    } catch (error) {
+      console.error("测试推送失败", error);
+      toast(error.message || "测试推送失败，请稍后重试。", true);
+    } finally {
+      state.testingKeys.delete(key);
+      renderTable();
+    }
   }
 
   async function fetchUp(uid) {
@@ -428,7 +597,7 @@
     }
   }
 
-  async function load() {
+  async function load({ forcePreviews = false } = {}) {
     elements.loading.hidden = false; elements.table.hidden = true; elements.empty.hidden = true;
     setConnection("", "正在同步");
     try {
@@ -438,6 +607,7 @@
       if (!sessions.some((item) => item.umo === state.selectedUmo)) state.selectedUmo = sessions[0]?.umo || null;
       updateStats(status); renderDiagnostics(status); renderSessions(); renderTable(); setConnection("connected", "已同步");
       hydrateUpNames().then(() => { renderTable(); renderSessions(); }).catch(() => {});
+      hydratePreviews(state.selectedUmo, { force: forcePreviews }).catch(() => {});
     } catch (error) {
       console.error("无法读取订阅数据", error); setConnection("error", "连接失败");
       elements.loading.hidden = true; elements.empty.hidden = false;
@@ -521,7 +691,7 @@
 
   $("#create-button").addEventListener("click", (event) => openDrawer(null, event.currentTarget));
   document.querySelectorAll(".empty-create").forEach((button) => button.addEventListener("click", (event) => openDrawer(null, event.currentTarget)));
-  $("#refresh-button").addEventListener("click", () => { load(); loadLogo(); });
+  $("#refresh-button").addEventListener("click", () => { load({ forcePreviews: true }); loadLogo(); });
   elements.checkParserBtn.addEventListener("click", () => runDiagnosticsCheck(false));
   elements.checkLoginBtn.addEventListener("click", () => runDiagnosticsCheck(true));
   elements.chooseLogo.addEventListener("click", () => elements.logoInput.click());
@@ -530,8 +700,8 @@
   elements.resetLogo.addEventListener("click", () => confirm({ title: "恢复默认渲染头像？", description: "将删除当前自定义图片，后续卡片恢复使用插件默认头像。", action: resetLogo, buttonText: "恢复默认" }));
   $("#session-filter").addEventListener("input", (event) => { state.sessionSearch = event.target.value; renderSessions(); });
   $("#subscription-search").addEventListener("input", (event) => { state.search = event.target.value; renderTable(); });
-  elements.sessionList.addEventListener("click", (event) => { const option = event.target.closest("[data-umo]"); if (!option) return; state.selectedUmo = option.dataset.umo; state.search = ""; $("#subscription-search").value = ""; renderSessions(); renderTable(); hydrateUpNames().then(() => renderTable()).catch(() => {}); });
-  elements.body.addEventListener("click", (event) => { const button = event.target.closest("button[data-action]"); if (!button) return; const row = state.subscriptions.find((item) => item.umo === button.dataset.umo && item.uid === button.dataset.uid); if (button.dataset.action === "edit" && row) openDrawer(row, button); if (button.dataset.action === "delete") confirm({ title: "删除这条订阅？", description: `将停止向当前会话推送 UID ${button.dataset.uid} 的动态，此操作无法撤销。`, action: () => deleteOne(button.dataset.umo, button.dataset.uid) }); });
+  elements.sessionList.addEventListener("click", (event) => { const option = event.target.closest("[data-umo]"); if (!option) return; state.selectedUmo = option.dataset.umo; state.search = ""; $("#subscription-search").value = ""; renderSessions(); renderTable(); hydrateUpNames().then(() => renderTable()).catch(() => {}); hydratePreviews(state.selectedUmo).catch(() => {}); });
+  elements.body.addEventListener("click", (event) => { const button = event.target.closest("button[data-action]"); if (!button) return; const row = state.subscriptions.find((item) => item.umo === button.dataset.umo && item.uid === button.dataset.uid); if (button.dataset.action === "test") testSubscription(button.dataset.umo, button.dataset.uid); if (button.dataset.action === "edit" && row) openDrawer(row, button); if (button.dataset.action === "delete") confirm({ title: "删除这条订阅？", description: `将停止向当前会话推送 UID ${button.dataset.uid} 的动态，此操作无法撤销。`, action: () => deleteOne(button.dataset.umo, button.dataset.uid) }); });
   elements.deleteSession.addEventListener("click", () => { const count = state.subscriptions.filter((row) => row.umo === state.selectedUmo).length; confirm({ title: "清空此会话的订阅？", description: `将删除「${state.selectedUmo}」中的 ${count} 条订阅规则，此操作无法撤销。`, action: () => deleteSession(state.selectedUmo), buttonText: "清空会话" }); });
   $("#close-drawer").addEventListener("click", closeDrawer); $("#cancel-drawer").addEventListener("click", closeDrawer); elements.drawerBackdrop.addEventListener("click", closeDrawer); elements.form.addEventListener("submit", saveSubscription); $("#lookup-up").addEventListener("click", lookupUp);
   $("#confirm-cancel").addEventListener("click", closeConfirm); $("#confirm-ok").addEventListener("click", async () => { const action = state.confirmAction; closeConfirm(); if (action) await action(); });

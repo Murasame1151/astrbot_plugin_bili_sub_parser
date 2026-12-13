@@ -9,7 +9,7 @@ from astrbot.api import logger
 from astrbot.api.star import StarTools
 
 from .constant import DEFAULT_CFG, PLUGIN_NAME, RECENT_DYNAMIC_CACHE
-from .models import SubscriptionRecord
+from .models import LastMatchedMessage, SubscriptionRecord
 
 
 class DataManager:
@@ -144,6 +144,7 @@ class DataManager:
                 existing.last_live_start_ts = sub_data.last_live_start_ts
                 existing.at_all = sub_data.at_all
                 existing.at_sub_users = list(sub_data.at_sub_users)
+                existing.last_matched = sub_data.last_matched
             else:
                 all_subs[sub_user].append(sub_data)
             await self.save()
@@ -214,6 +215,40 @@ class DataManager:
         if sub:
             sub.record_dynamic(dyn_id, self.recent_dynamic_cache)
             await self.save()
+
+    async def update_last_matched(
+        self,
+        sub_user: str,
+        uid: int,
+        matched: Optional[LastMatchedMessage],
+        *,
+        only_if_newer: bool = True,
+    ) -> bool:
+        """更新订阅记录中最近一条符合条件的消息摘要（无论是否实际推送）。"""
+        async with self._write_lock:
+            sub = self.get_subscription(sub_user, uid)
+            if not sub:
+                return False
+            current = sub.last_matched
+            if only_if_newer:
+                if matched is None:
+                    return False
+                if current is not None:
+                    if current == matched:
+                        return False
+                    if (
+                        matched.pub_ts > 0
+                        and current.pub_ts > 0
+                        and matched.pub_ts < current.pub_ts
+                    ):
+                        return False
+            else:
+                if current == matched:
+                    return False
+
+            sub.last_matched = matched
+            await self.save()
+            return True
 
     async def update_live_status(self, sub_user: str, uid: int, is_live: bool):
         """更新特定订阅的直播状态。"""

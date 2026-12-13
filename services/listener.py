@@ -23,7 +23,12 @@ from ..core.constant import (
     PARSER_PUSH_TYPE_TO_DYNAMIC_TYPES,
 )
 from ..core.data_manager import DataManager
-from ..core.models import DynamicParseResult, RenderPayload, SubscriptionRecord
+from ..core.models import (
+    DynamicParseResult,
+    LastMatchedMessage,
+    RenderPayload,
+    SubscriptionRecord,
+)
 from ..core.utils import (
     create_qrcode,
     image_to_base64,
@@ -282,6 +287,12 @@ class DynamicListener:
         if dyn is None and not shared_payload:
             dyn = await self.bili_client.get_latest_dynamics(uid)
         if dyn:
+            latest_matched = self.find_latest_matched_message(dyn, sub_data)
+            if latest_matched:
+                await self.data_manager.update_last_matched(
+                    sub_user, uid, latest_matched, only_if_newer=True
+                )
+
             min_pub_ts = self.startup_ts if self.only_push_after_startup else 0
             result_list = self._parse_and_filter_dynamics(
                 dyn, sub_data, min_pub_ts=min_pub_ts
@@ -1112,6 +1123,21 @@ class DynamicListener:
             if current_live_start_ts > 0:
                 sub_data.last_live_start_ts = current_live_start_ts
             await self.data_manager.update_live_status(sub_user, sub_data.uid, True)
+            room_id = int(live_room.get("room_id", 0) or 0)
+            live_ts = current_live_start_ts or current_unix_ts
+            live_matched = LastMatchedMessage(
+                dyn_id=f"live:{room_id}:{live_ts}",
+                type="LIVE",
+                title=self._compact_preview_text(
+                    str(live_room.get("title", "") or ""), 120
+                ),
+                text=f"{user_name} 开播了",
+                url=f"https://live.bilibili.com/{room_id}" if room_id else "",
+                pub_ts=live_ts,
+            )
+            await self.data_manager.update_last_matched(
+                sub_user, sub_data.uid, live_matched, only_if_newer=True
+            )
             if (
                 self.only_push_after_startup
                 and current_live_start_ts > 0
@@ -1217,6 +1243,7 @@ class DynamicListener:
         filter_regex: List[str],
         dyn_id: str,
         type_label: str,
+        log_skips: bool = True,
     ) -> Optional[str]:
         """
         统一校验白名单（include_regex）与黑名单（filter_regex）。
@@ -1227,20 +1254,104 @@ class DynamicListener:
                 self._regex_matches(pattern, title, body) for pattern in include_regex
             )
             if not matched_include:
-                logger.info(
-                    f"{type_label} {dyn_id} 未命中白名单正则 {include_regex}，已跳过。"
-                )
+                if log_skips:
+                    logger.info(
+                        f"{type_label} {dyn_id} 未命中白名单正则 {include_regex}，已跳过。"
+                    )
                 return "include_regex"
 
         if filter_regex:
             for pattern in filter_regex:
                 if self._regex_matches(pattern, title, body):
-                    logger.info(
-                        f"{type_label} {dyn_id} 命中过滤正则 '{pattern}'，已跳过。"
-                    )
+                    if log_skips:
+                        logger.info(
+                            f"{type_label} {dyn_id} 命中过滤正则 '{pattern}'，已跳过。"
+                        )
                     return "regex"
 
         return None
+
+    @staticmethod
+    def _compact_preview_text(text: str, limit: int) -> str:
+        collapsed = " ".join((text or "").split()).strip()
+        if len(collapsed) <= limit:
+            return collapsed
+        return f"{collapsed[: max(limit - 1, 1)].rstrip()}…"
+
+    def build_matched_message_from_result(
+        self, result: DynamicParseResult
+    ) -> Optional[LastMatchedMessage]:
+        """将命中的动态解析结果压缩为用于 WebUI 展示的消息摘要。"""
+        payload = result.payload
+        if payload is None:
+            return None
+
+        title = self._compact_preview_text(str(payload.title or ""), 120)
+        body = self._compact_preview_text(self._build_plain_body(payload), 220)
+        forward_data = getattr(payload, "forward", None)
+        if payload.type == "DYNAMIC_TYPE_FORWARD" and forward_data is not None:
+            orig_title = self._compact_preview_text(str(forward_data.title or ""), 80)
+            orig_body = self._compact_preview_text(
+                self._build_plain_body(forward_data), 140
+            )
+            orig_snippet = orig_title or orig_body
+            orig_author = self._compact_preview_text(str(forward_data.name or ""), 40)
+            if orig_snippet:
+                orig_desc = (
+                    f"转发 @{orig_author}: {orig_snippet}"
+                    if orig_author
+                    else f"转发: {orig_snippet}"
+                )
+                body = (
+                    self._compact_preview_text(f"{body} // {orig_desc}", 220)
+                    if body
+                    else self._compact_preview_text(orig_desc, 220)
+                )
+
+        return LastMatchedMessage(
+            dyn_id=str(result.dyn_id or ""),
+            type=str(payload.type or ""),
+            title=title,
+            text=body,
+            url=str(payload.url or ""),
+            pub_ts=max(0, int(result.pub_ts or 0)),
+        )
+
+    def find_latest_matched_dynamic(
+        self, dyn: Dict[str, Any], sub_data: SubscriptionRecord
+    ) -> Optional[DynamicParseResult]:
+        """忽略水位线与启动时间，找出当前动态列表中最新一条符合订阅过滤条件的动态。"""
+        if not dyn:
+            return None
+        eval_record = SubscriptionRecord(
+            uid=sub_data.uid,
+            filter_types=list(sub_data.filter_types),
+            filter_regex=list(sub_data.filter_regex),
+            include_regex=list(sub_data.include_regex),
+            live_atall=sub_data.live_atall,
+            at_all=sub_data.at_all,
+            at_sub_users=list(sub_data.at_sub_users),
+        )
+        results = self._parse_and_filter_dynamics(
+            dyn,
+            eval_record,
+            min_pub_ts=0,
+            log_skips=False,
+            stop_on_first_match=True,
+        )
+        for result in results:
+            if result.has_payload():
+                return result
+        return None
+
+    def find_latest_matched_message(
+        self, dyn: Dict[str, Any], sub_data: SubscriptionRecord
+    ) -> Optional[LastMatchedMessage]:
+        """返回最新一条符合订阅条件的动态摘要（无论是否已推送）。"""
+        matched_result = self.find_latest_matched_dynamic(dyn, sub_data)
+        if matched_result is None:
+            return None
+        return self.build_matched_message_from_result(matched_result)
 
     @staticmethod
     def _extract_dynamic_pub_ts(item: Dict[str, Any]) -> int:
@@ -1260,6 +1371,8 @@ class DynamicListener:
         data: SubscriptionRecord,
         *,
         min_pub_ts: int = 0,
+        log_skips: bool = True,
+        stop_on_first_match: bool = False,
     ) -> List[DynamicParseResult]:
         """解析并过滤动态。min_pub_ts > 0 时跳过早于该时间戳的历史动态（仍保留 dyn_id 推进水位线）。"""
         filter_types = data.filter_types
@@ -1274,36 +1387,67 @@ class DynamicListener:
         for item in items:
             dyn_id = item["id_str"]
             item_type = item.get("type")
+            pub_ts = self._extract_dynamic_pub_ts(item)
 
-            if min_pub_ts > 0:
-                pub_ts = self._extract_dynamic_pub_ts(item)
-                if pub_ts > 0 and pub_ts < min_pub_ts:
+            if min_pub_ts > 0 and pub_ts > 0 and pub_ts < min_pub_ts:
+                if log_skips:
                     logger.info(
                         f"动态 {dyn_id} 发布时间({pub_ts})早于插件启用时间({min_pub_ts})，仅更新水位线，跳过推送。"
                     )
-                    result_list.append(DynamicParseResult.skip(dyn_id, "before_startup"))
-                    continue
+                result_list.append(
+                    DynamicParseResult.skip(dyn_id, "before_startup", pub_ts=pub_ts)
+                )
+                continue
 
             if item_type == "DYNAMIC_TYPE_FORWARD":
                 result = self._handle_forward_dynamic(
-                    item, dyn_id, uid, filter_types, filter_regex, include_regex
+                    item,
+                    dyn_id,
+                    uid,
+                    filter_types,
+                    filter_regex,
+                    include_regex,
+                    log_skips=log_skips,
                 )
             elif item_type in ("DYNAMIC_TYPE_DRAW", "DYNAMIC_TYPE_WORD"):
                 result = self._handle_draw_or_word_dynamic(
-                    item, dyn_id, uid, filter_types, filter_regex, include_regex
+                    item,
+                    dyn_id,
+                    uid,
+                    filter_types,
+                    filter_regex,
+                    include_regex,
+                    log_skips=log_skips,
                 )
             elif item_type == "DYNAMIC_TYPE_AV":
                 result = self._handle_video_dynamic(
-                    item, dyn_id, uid, filter_types, filter_regex, include_regex
+                    item,
+                    dyn_id,
+                    uid,
+                    filter_types,
+                    filter_regex,
+                    include_regex,
+                    log_skips=log_skips,
                 )
             elif item_type == "DYNAMIC_TYPE_ARTICLE":
                 result = self._handle_article_dynamic(
-                    item, dyn_id, uid, filter_types, filter_regex, include_regex
+                    item,
+                    dyn_id,
+                    uid,
+                    filter_types,
+                    filter_regex,
+                    include_regex,
+                    log_skips=log_skips,
                 )
             else:
-                result = DynamicParseResult.skip(None, "unsupported type")
+                result = DynamicParseResult.skip(
+                    None, "unsupported type", pub_ts=pub_ts
+                )
 
+            result.pub_ts = pub_ts
             result_list.append(result)
+            if stop_on_first_match and result.has_payload():
+                break
 
         return result_list
 
@@ -1315,6 +1459,8 @@ class DynamicListener:
         filter_types: List[str],
         filter_regex: List[str],
         include_regex: Optional[List[str]] = None,
+        *,
+        log_skips: bool = True,
     ) -> DynamicParseResult:
         """处理转发动态的过滤与渲染数据准备（保留 astrbot_plugin_bilibili 原生推送）。"""
         try:
@@ -1328,11 +1474,13 @@ class DynamicListener:
             is_forward_lottery = False
 
         if "forward_lottery" in filter_types and is_forward_lottery:
-            logger.info(f"转发互动抽奖在过滤列表 {filter_types} 中。")
+            if log_skips:
+                logger.info(f"转发互动抽奖在过滤列表 {filter_types} 中。")
             return DynamicParseResult.skip(dyn_id, "forward_lottery")
 
         if "forward" in filter_types:
-            logger.info(f"转发类型在过滤列表 {filter_types} 中。")
+            if log_skips:
+                logger.info(f"转发类型在过滤列表 {filter_types} 中。")
             return DynamicParseResult.skip(dyn_id, "forward")
 
         try:
@@ -1344,7 +1492,8 @@ class DynamicListener:
             r"恭喜.*等\d+位同学中奖，已私信通知，详情请点击抽奖查看。",
             content_text,
         ):
-            logger.info(f"转发内容为抽奖在过滤列表 {filter_types} 中。")
+            if log_skips:
+                logger.info(f"转发内容为抽奖在过滤列表 {filter_types} 中。")
             return DynamicParseResult.skip(dyn_id, "lottery")
 
         skip_reason = self._check_regex_rules(
@@ -1354,6 +1503,7 @@ class DynamicListener:
             filter_regex=filter_regex,
             dyn_id=dyn_id,
             type_label="转发动态",
+            log_skips=log_skips,
         )
         if skip_reason:
             return DynamicParseResult.skip(dyn_id, skip_reason)
@@ -1379,16 +1529,20 @@ class DynamicListener:
         filter_types: List[str],
         filter_regex: List[str],
         include_regex: Optional[List[str]] = None,
+        *,
+        log_skips: bool = True,
     ) -> DynamicParseResult:
         """处理图文/文字动态。"""
         if "draw" in filter_types:
-            logger.info(f"图文类型在过滤列表 {filter_types} 中。")
+            if log_skips:
+                logger.info(f"图文类型在过滤列表 {filter_types} 中。")
             return DynamicParseResult.skip(dyn_id, "draw")
 
         module_dynamic = item.get("modules", {}).get("module_dynamic") or {}
         major = module_dynamic.get("major") or {}
         if major.get("type") == "MAJOR_TYPE_BLOCKED":
-            logger.info(f"图文动态 {dyn_id} 为充电专属。")
+            if log_skips:
+                logger.info(f"图文动态 {dyn_id} 为充电专属。")
             return DynamicParseResult.skip(dyn_id, "major_blocked")
 
         opus = major.get("opus") or {}
@@ -1399,7 +1553,8 @@ class DynamicListener:
         first_node_text = rich_nodes[0].get("text") if rich_nodes else ""
 
         if first_node_text == "互动抽奖" and "lottery" in filter_types:
-            logger.info(f"互动抽奖在过滤列表 {filter_types} 中。")
+            if log_skips:
+                logger.info(f"互动抽奖在过滤列表 {filter_types} 中。")
             return DynamicParseResult.skip(dyn_id, "lottery")
 
         skip_reason = self._check_regex_rules(
@@ -1409,6 +1564,7 @@ class DynamicListener:
             filter_regex=filter_regex,
             dyn_id=dyn_id,
             type_label="图文动态",
+            log_skips=log_skips,
         )
         if skip_reason:
             return DynamicParseResult.skip(dyn_id, skip_reason)
@@ -1428,10 +1584,13 @@ class DynamicListener:
         filter_types: List[str],
         filter_regex: Optional[List[str]] = None,
         include_regex: Optional[List[str]] = None,
+        *,
+        log_skips: bool = True,
     ) -> DynamicParseResult:
         """处理视频动态。"""
         if "video" in filter_types:
-            logger.info(f"视频类型在过滤列表 {filter_types} 中。")
+            if log_skips:
+                logger.info(f"视频类型在过滤列表 {filter_types} 中。")
             return DynamicParseResult.skip(dyn_id, "video")
 
         module_dynamic = item.get("modules", {}).get("module_dynamic") or {}
@@ -1451,6 +1610,7 @@ class DynamicListener:
             filter_regex=filter_regex or [],
             dyn_id=dyn_id,
             type_label="视频动态",
+            log_skips=log_skips,
         )
         if skip_reason:
             return DynamicParseResult.skip(dyn_id, skip_reason)
@@ -1467,16 +1627,20 @@ class DynamicListener:
         filter_types: List[str],
         filter_regex: Optional[List[str]] = None,
         include_regex: Optional[List[str]] = None,
+        *,
+        log_skips: bool = True,
     ) -> DynamicParseResult:
         """处理专栏文章动态。"""
         if "article" in filter_types:
-            logger.info(f"文章类型在过滤列表 {filter_types} 中。")
+            if log_skips:
+                logger.info(f"文章类型在过滤列表 {filter_types} 中。")
             return DynamicParseResult.skip(dyn_id, "article")
 
         module_dynamic = item.get("modules", {}).get("module_dynamic") or {}
         major = module_dynamic.get("major") or {}
         if major.get("type") == "MAJOR_TYPE_BLOCKED":
-            logger.info(f"文章 {dyn_id} 为充电专属。")
+            if log_skips:
+                logger.info(f"文章 {dyn_id} 为充电专属。")
             return DynamicParseResult.skip(dyn_id, "major_blocked")
 
         opus = major.get("opus") or {}
@@ -1492,6 +1656,7 @@ class DynamicListener:
             filter_regex=filter_regex or [],
             dyn_id=dyn_id,
             type_label="专栏动态",
+            log_skips=log_skips,
         )
         if skip_reason:
             return DynamicParseResult.skip(dyn_id, skip_reason)

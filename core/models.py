@@ -164,25 +164,83 @@ class RenderPayload:
 
 
 @dataclass
+class LastMatchedMessage:
+    dyn_id: str = ""
+    type: str = ""
+    title: str = ""
+    text: str = ""
+    url: str = ""
+    pub_ts: int = 0
+
+    @classmethod
+    def from_dict(
+        cls, raw: Optional[Dict[str, Any]]
+    ) -> Optional["LastMatchedMessage"]:
+        if not isinstance(raw, dict):
+            return None
+        dyn_id = str(raw.get("dyn_id", "") or "").strip()
+        msg_type = str(raw.get("type", "") or "").strip()
+        title = str(raw.get("title", "") or "").strip()
+        text = str(raw.get("text", "") or "").strip()
+        url = str(raw.get("url", "") or "").strip()
+        pub_ts = max(0, _to_int(raw.get("pub_ts", 0)))
+        if not any((dyn_id, title, text, url, pub_ts)):
+            return None
+        return cls(
+            dyn_id=dyn_id,
+            type=msg_type,
+            title=title,
+            text=text,
+            url=url,
+            pub_ts=pub_ts,
+        )
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "dyn_id": self.dyn_id,
+            "type": self.type,
+            "title": self.title,
+            "text": self.text,
+            "url": self.url,
+            "pub_ts": self.pub_ts,
+        }
+
+
+@dataclass
 class DynamicParseResult:
     dyn_id: Optional[str] = None
     payload: Optional[RenderPayload] = None
     skipped: bool = False
     reason: str = ""
+    pub_ts: int = 0
 
     @classmethod
     def deliver(
-        cls, payload: RenderPayload, dyn_id: Optional[str]
+        cls, payload: RenderPayload, dyn_id: Optional[str], pub_ts: int = 0
     ) -> "DynamicParseResult":
-        return cls(dyn_id=dyn_id, payload=payload, skipped=False, reason="")
+        return cls(
+            dyn_id=dyn_id,
+            payload=payload,
+            skipped=False,
+            reason="",
+            pub_ts=max(0, _to_int(pub_ts, 0)),
+        )
 
     @classmethod
-    def skip(cls, dyn_id: Optional[str], reason: str) -> "DynamicParseResult":
-        return cls(dyn_id=dyn_id, payload=None, skipped=True, reason=reason)
+    def skip(
+        cls, dyn_id: Optional[str], reason: str, pub_ts: int = 0
+    ) -> "DynamicParseResult":
+        return cls(
+            dyn_id=dyn_id,
+            payload=None,
+            skipped=True,
+            reason=reason,
+            pub_ts=max(0, _to_int(pub_ts, 0)),
+        )
 
     @classmethod
     def empty(cls) -> "DynamicParseResult":
-        return cls(dyn_id=None, payload=None, skipped=False, reason="")
+        return cls(dyn_id=None, payload=None, skipped=False, reason="", pub_ts=0)
 
     def has_payload(self) -> bool:
         return self.payload is not None
@@ -201,6 +259,7 @@ class SubscriptionRecord:
     last_live_start_ts: int = 0
     at_all: bool = False
     at_sub_users: List[str] = field(default_factory=list)
+    last_matched: Optional[LastMatchedMessage] = None
 
     @classmethod
     def from_dict(cls, raw: Dict[str, Any]) -> "SubscriptionRecord":
@@ -219,10 +278,11 @@ class SubscriptionRecord:
             last_live_start_ts=max(0, _to_int(raw.get("last_live_start_ts", 0))),
             at_all=_to_bool(raw.get("at_all", False)),
             at_sub_users=_to_str_list(raw.get("at_sub_users")),
+            last_matched=LastMatchedMessage.from_dict(raw.get("last_matched")),
         )
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        payload: Dict[str, Any] = {
             "uid": self.uid,
             "last": self.last,
             "is_live": self.is_live,
@@ -235,6 +295,9 @@ class SubscriptionRecord:
             "at_all": self.at_all,
             "at_sub_users": list(self.at_sub_users),
         }
+        if self.last_matched is not None:
+            payload["last_matched"] = self.last_matched.to_dict()
+        return payload
 
     def update_filters(
         self,

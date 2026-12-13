@@ -80,6 +80,9 @@ class SubscriptionPageService:
             "last_live_start_ts": record.last_live_start_ts,
             "at_all": record.at_all,
             "at_sub_users": list(record.at_sub_users),
+            "last_matched": (
+                record.last_matched.to_dict() if record.last_matched else None
+            ),
         }
 
     def list_subscriptions(self, keyword: str = "") -> dict[str, Any]:
