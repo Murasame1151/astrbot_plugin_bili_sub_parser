@@ -51,26 +51,9 @@
       "description": "Task Gap (seconds)",
       "hint": "Minimum interval between consecutive uploader tasks in seconds."
     },
-    "only_push_after_startup": {
-      "description": "Only Push Updates After Startup",
-      "hint": "When enabled, records plugin startup timestamp and skips pushing dynamics/live sessions started before startup while still advancing watermarks."
-    },
-    "reconnect_silent": {
-      "description": "Reconnect Silence",
-      "hint": "Stay silent for a period on startup after prolonged downtime to avoid push floods."
-    },
-    "rai": {
-      "description": "Native Render as Image",
-      "hint": "Render reposts, live notifications, subscription confirmations, and fallback pushes as HTML card images."
-    },
-    "renderer_template": {
-      "description": "Native Renderer Template",
-      "hint": "Select card rendering style for native pushes.",
-      "labels": ["Classic", "Bili-Pink", "Simple"]
-    },
-    "node": {
-      "description": "Native Forward Message Mode",
-      "hint": "Send native push notifications as forwarded message nodes."
+    "startup_catchup_minutes": {
+      "description": "Startup Catch-up Window (minutes)",
+      "hint": "Controls how unpushed dynamics are handled on startup (live start/end notifications are never caught up and only sync state): 0 = only push dynamics published after startup (default); positive N = catch up dynamics published within N minutes before startup (older items advance watermarks only); -1 = no time limit (bounded by max dynamics per push)."
     },
     "dynamic_limit": {
       "description": "Max Dynamics Per Push",
@@ -84,17 +67,40 @@
       "description": "Parse & Render Cache Limit",
       "hint": "Maximum cached parse/render results shared across multiple subscribed sessions."
     },
-    "plain_push_template": {
-      "description": "Plain Text Push Template",
-      "hint": "Message template for non-image native push mode."
-    },
-    "plain_push_forward_template": {
-      "description": "Plain Text Forward Template",
-      "hint": "Forward content template for non-image native push mode."
+    "native_push_settings": {
+      "description": "Built-in Native Parse & Push Settings",
+      "hint": "Built-in rendering and push settings for this plugin (used for reposts, live notifications, and when parser is disabled or falls back; does not affect external parser plugin settings).",
+      "items": {
+        "rai": {
+          "description": "Native Render as Image",
+          "hint": "Render reposts, live notifications, and fallback pushes as HTML card images."
+        },
+        "renderer_template": {
+          "description": "Native Renderer Template",
+          "hint": "Select card rendering style for native pushes.",
+          "labels": ["Classic", "Bili-Pink", "Simple"]
+        },
+        "node": {
+          "description": "Native Forward Message Mode",
+          "hint": "Send native push notifications as forwarded message nodes."
+        },
+        "plain_push_template": {
+          "description": "Plain Text Push Template",
+          "hint": "Message template for non-image native push mode."
+        },
+        "plain_push_forward_template": {
+          "description": "Plain Text Forward Template",
+          "hint": "Forward content template for non-image native push mode."
+        }
+      }
     },
     "enable_ai_summary": {
       "description": "AI Summary",
       "hint": "Generate an LLM summary after each dynamic push."
+    },
+    "ai_summary_provider_id": {
+      "description": "AI Summary Model",
+      "hint": "Optional. Select an LLM provider for dynamic AI summaries; leave blank to use the current session's default chat model."
     },
     "ai_summary_prompt": {
       "description": "AI Summary Prompt",

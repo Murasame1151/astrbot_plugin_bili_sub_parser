@@ -51,26 +51,9 @@
       "description": "任务间隔（秒）",
       "hint": "相邻两个 UP 主任务的最小间隔秒数，用于控制 API 请求频率。"
     },
-    "only_push_after_startup": {
-      "description": "仅推送启用后的新内容",
-      "hint": "开启后，按插件本次启动时间戳过滤：早于启动时间发布的历史作品与已开播直播仅推进水位线/同步状态，不补推。"
-    },
-    "reconnect_silent": {
-      "description": "重连静默",
-      "hint": "启用后，若启动时检测到长时间未成功推送订阅通知，则先静默一段时间以消化积压消息，避免刷屏。"
-    },
-    "rai": {
-      "description": "原生图片渲染推送",
-      "hint": "控制转发动态、直播通知、订阅确认及降级推送是否以 HTML 卡片图片形式发送。"
-    },
-    "renderer_template": {
-      "description": "原生渲染模板",
-      "hint": "选择转发动态/直播通知/降级推送卡片的渲染样式。",
-      "labels": ["经典", "Bilibili 粉", "简约"]
-    },
-    "node": {
-      "description": "原生转发消息模式",
-      "hint": "启用后，原生渲染消息以合并转发节点形式推送。"
+    "startup_catchup_minutes": {
+      "description": "启动时离线补推回溯时长（分钟）",
+      "hint": "控制插件启动时对历史未推动态的补推策略（直播开播/下播始终不补推，仅同步状态）：0 = 仅推送启动后的新动态（默认）；正整数 N = 补推启动前最近 N 分钟内的动态，更早的仅同步水位线；-1 = 不限时间按单次推送上限全部补推。"
     },
     "dynamic_limit": {
       "description": "单次推送上限",
@@ -84,17 +67,40 @@
       "description": "解析与渲染缓存上限",
       "hint": "同一动态多会话推送时复用的最大缓存条数。"
     },
-    "plain_push_template": {
-      "description": "纯文本推送模板",
-      "hint": "非图片原生推送模式下的动态消息模板，留空使用默认格式。"
-    },
-    "plain_push_forward_template": {
-      "description": "纯文本转发内容模板",
-      "hint": "非图片原生推送模式下的转发内容模板，留空使用默认格式。"
+    "native_push_settings": {
+      "description": "插件原生解析与推送设置",
+      "hint": "本插件自身内置的渲染与推送配置（用于转发动态、直播通知，以及未启用 parser 或 parser 失败降级时；不影响外部 parser 插件自身的解析配置）。",
+      "items": {
+        "rai": {
+          "description": "原生图片渲染推送",
+          "hint": "控制转发动态、直播通知及降级推送是否以 HTML 卡片图片形式发送。"
+        },
+        "renderer_template": {
+          "description": "原生渲染模板",
+          "hint": "选择转发动态/直播通知/降级推送卡片的渲染样式。",
+          "labels": ["经典", "Bilibili 粉", "简约"]
+        },
+        "node": {
+          "description": "原生转发消息模式",
+          "hint": "启用后，原生渲染消息以合并转发节点形式推送。"
+        },
+        "plain_push_template": {
+          "description": "纯文本推送模板",
+          "hint": "非图片原生推送模式下的动态消息模板，留空使用默认格式。"
+        },
+        "plain_push_forward_template": {
+          "description": "纯文本转发内容模板",
+          "hint": "非图片原生推送模式下的转发内容模板，留空使用默认格式。"
+        }
+      }
     },
     "enable_ai_summary": {
       "description": "AI 摘要",
       "hint": "启用后在动态推送后额外调用 AI（LLM）生成内容摘要。"
+    },
+    "ai_summary_provider_id": {
+      "description": "AI 摘要模型",
+      "hint": "可选。下拉选择用于生成动态 AI 摘要的模型提供商；留空时使用当前会话默认聊天模型。"
     },
     "ai_summary_prompt": {
       "description": "AI 摘要提示词",

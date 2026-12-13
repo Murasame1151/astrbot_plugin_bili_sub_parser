@@ -31,10 +31,9 @@ from .core.constant import (
     DEFAULT_TEMPLATE,
     LIVE_ATALL_OPTION,
     LOGO_PATH,
+    NATIVE_PUSH_CONFIG_KEY,
     PLUGIN_NAME,
     RECENT_DYNAMIC_CACHE,
-    RECONNECT_SILENT_PADDING_SECS,
-    RECONNECT_SILENT_THRESHOLD_SECS,
     UNAT_SUB_OPTION,
     VALID_FILTER_TYPES,
     VALID_SUB_OPTIONS,
@@ -47,7 +46,13 @@ from .core.credential_lifecycle import (
 )
 from .core.data_manager import DataManager
 from .core.models import LastMatchedMessage, SubscriptionRecord
-from .core.utils import is_valid_umo, parse_bilibili_uid
+from .core.utils import (
+    get_native_push_setting,
+    is_valid_umo,
+    migrate_native_push_settings,
+    migrate_startup_catchup_settings,
+    parse_bilibili_uid,
+)
 from .services.dispatcher import SubscriptionNotificationDispatcher
 from .services.listener import DynamicListener
 from .services.logo_service import LogoService
@@ -63,9 +68,22 @@ class Main(Star):
         self.cfg = config
         self.context = context
 
-        self.rai = self.cfg.get("rai", True)
+        migrated_native = migrate_native_push_settings(self.cfg)
+        migrated_startup = migrate_startup_catchup_settings(self.cfg)
+        if (migrated_native or migrated_startup) and hasattr(self.cfg, "save_config"):
+            self.cfg.save_config()
+
+        self.rai = bool(get_native_push_setting(self.cfg, "rai", True))
         self.proxy = (self.cfg.get("proxy", "") or "").strip()
-        self.style = self.cfg.get("renderer_template", DEFAULT_TEMPLATE)
+        self.style = (
+            str(
+                get_native_push_setting(
+                    self.cfg, "renderer_template", DEFAULT_TEMPLATE
+                )
+                or DEFAULT_TEMPLATE
+            ).strip()
+            or DEFAULT_TEMPLATE
+        )
         self.reuse_parser_credential = bool(
             self.cfg.get("reuse_parser_credential", True)
         )
@@ -134,7 +152,6 @@ class Main(Star):
             subscription_service=self.subscription_service,
         )
         self._register_subscription_page_apis()
-        self._configure_reconnect_silent()
         self._start_tasks()
 
     def _apply_resolved_credential(
@@ -288,8 +305,9 @@ class Main(Star):
             "enable_parser_push": self.dynamic_listener.enable_parser_push,
             "parser_push_types": list(self.dynamic_listener.parser_push_types),
             "parser_fallback_to_native": self.dynamic_listener.parser_fallback_to_native,
-            "only_push_after_startup": self.dynamic_listener.only_push_after_startup,
+            "startup_catchup_minutes": self.dynamic_listener.startup_catchup_minutes,
             "startup_ts": self.dynamic_listener.startup_ts,
+            "startup_min_push_ts": self.dynamic_listener.get_min_push_ts(),
             "last_credential_check": self._last_credential_check,
             **parser_status,
         }
@@ -549,13 +567,6 @@ class Main(Star):
                 sub_user, uid_int, matched_msg, only_if_newer=True
             )
 
-        if self.notification_dispatcher.is_silent_now("dynamic"):
-            return (
-                False,
-                "当前处于重连静默期，测试推送被静默策略拦截，请稍后再试。",
-                matched_msg,
-            )
-
         # 测试时忽略 last / recent_ids，确保走完整 parser 联动 / 原生推送流程
         test_record = SubscriptionRecord(
             uid=uid_int,
@@ -646,40 +657,6 @@ class Main(Star):
                 "Bilibili 登录凭据维护失败，将在下个维护周期重试。"
                 f"原因类型: {result.reason}"
             )
-
-    def _compute_reconnect_silent_duration(self) -> int:
-        uid_count = len(self.dynamic_listener._build_uid_targets())
-        interval_secs = max(float(self.cfg.get("interval_secs", 300)), 0.0)
-        task_gap_secs = max(float(self.cfg.get("task_gap_secs", 20)), 0.0)
-        duration = (
-            interval_secs + task_gap_secs * uid_count + RECONNECT_SILENT_PADDING_SECS
-        )
-        return max(int(duration), 1)
-
-    def _configure_reconnect_silent(self) -> None:
-        if not bool(self.cfg.get("reconnect_silent", False)):
-            self.notification_dispatcher.set_silent_until_ts(0)
-            return
-
-        last_success_ts = self.data_manager.get_last_success_sub_notify_ts()
-        if last_success_ts <= 0:
-            logger.info("重连静默未触发：缺少历史推送成功时间。")
-            return
-
-        now_ts = int(time.time())
-        idle_secs = now_ts - last_success_ts
-        if idle_secs <= RECONNECT_SILENT_THRESHOLD_SECS:
-            logger.info(
-                f"重连静默未触发：距上次成功推送仅 {idle_secs} 秒（阈值 {RECONNECT_SILENT_THRESHOLD_SECS} 秒）。"
-            )
-            return
-
-        silent_duration = self._compute_reconnect_silent_duration()
-        silent_until_ts = now_ts + silent_duration
-        self.notification_dispatcher.set_silent_until_ts(silent_until_ts)
-        logger.warning(
-            f"检测到长时间未成功推送订阅通知（{idle_secs} 秒），进入静默模式 {silent_duration} 秒。"
-        )
 
     async def _on_subscription_notification_sent(self, _notification: object) -> None:
         now_ts = int(time.time())
@@ -865,7 +842,12 @@ class Main(Star):
         self.renderer.style = style
 
         info = CARD_TEMPLATES[style]
-        self.cfg["renderer_template"] = style
+        nested = self.cfg.get(NATIVE_PUSH_CONFIG_KEY)
+        if not isinstance(nested, dict):
+            nested = {}
+            self.cfg[NATIVE_PUSH_CONFIG_KEY] = nested
+        nested["renderer_template"] = style
+        self.cfg.pop("renderer_template", None)
         self.cfg.save_config()
         return MessageEventResult().message(
             f"✅ 已切换样式为：{info['name']} ({style})"

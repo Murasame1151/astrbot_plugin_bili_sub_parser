@@ -32,7 +32,6 @@ class ParserPushOutcome:
 
     handled: bool
     sent: bool = False
-    dropped_silent: bool = False
     reason: str = ""
 
 
@@ -63,7 +62,6 @@ class _ProactivePushEventAdapter:
         self._category = category
         self._dyn_id = dyn_id
         self.sent_count: int = 0
-        self.dropped_silent: bool = False
         self.last_error: str = ""
 
     def get_self_id(self) -> str:
@@ -91,8 +89,6 @@ class _ProactivePushEventAdapter:
         result = await self._dispatcher.publish(notification)
         if result.sent:
             self.sent_count += 1
-        elif result.dropped:
-            self.dropped_silent = True
         elif result.reason:
             self.last_error = result.reason
 
@@ -754,14 +750,6 @@ class ParserBridge:
         1. 可选的更新提示头 / @提醒消息（保证 QQ @全体/@订阅者 有效）
         2. 通过 parser.sender.send_parse_result(adapter, parse_res) 原样发送完整解析结果
         """
-        if dispatcher.is_silent_now(category):
-            logger.info(
-                f"静默模式生效，跳过 parser 解析与推送: sub_user={sub_user} dyn_id={dyn_id}"
-            )
-            return ParserPushOutcome(
-                handled=True, sent=False, dropped_silent=True, reason="silent_mode"
-            )
-
         active_parser_label = self.get_active_parser_plugin_name() or "兼容解析插件"
         cache_key = f"{dyn_id}:{url}" if dyn_id else None
         try:
@@ -783,10 +771,6 @@ class ParserBridge:
                     dyn_id=dyn_id,
                 )
             )
-            if header_res.dropped:
-                return ParserPushOutcome(
-                    handled=True, sent=False, dropped_silent=True, reason="silent_mode"
-                )
             header_sent = header_res.sent
 
         self_id = await self._resolve_self_id(sub_user)
@@ -827,11 +811,6 @@ class ParserBridge:
                 handled=header_sent,
                 sent=header_sent,
                 reason=f"send_error:{exc}",
-            )
-
-        if adapter.dropped_silent:
-            return ParserPushOutcome(
-                handled=True, sent=False, dropped_silent=True, reason="silent_mode"
             )
 
         if adapter.sent_count > 0:

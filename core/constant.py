@@ -69,6 +69,14 @@ CARD_TEMPLATES: Dict[str, dict] = {
 }
 
 DEFAULT_TEMPLATE = "template_2"
+NATIVE_PUSH_CONFIG_KEY = "native_push_settings"
+NATIVE_PUSH_DEFAULTS: Dict[str, object] = {
+    "rai": True,
+    "renderer_template": DEFAULT_TEMPLATE,
+    "node": False,
+    "plain_push_template": "",
+    "plain_push_forward_template": "",
+}
 
 
 def get_template_path(style: str) -> str:
@@ -85,6 +93,6 @@ def get_template_names() -> list:
 MAX_ATTEMPTS = 3
 RETRY_DELAY = 2
 RECENT_DYNAMIC_CACHE = 4
-RECONNECT_SILENT_THRESHOLD_SECS = 21600
-RECONNECT_SILENT_PADDING_SECS = 60
+DEFAULT_STARTUP_CATCHUP_MINUTES = 0
+LEGACY_RECONNECT_SILENT_CATCHUP_MINUTES = 360
 CREDENTIAL_MAINTENANCE_INTERVAL_SECS = 86400

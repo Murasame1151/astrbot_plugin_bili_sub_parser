@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from inspect import isawaitable
-import time
 from typing import Any, Awaitable, Callable, Literal, Optional
 
 from astrbot.api import logger
@@ -38,12 +37,8 @@ class SubscriptionNotificationDispatcher:
     ):
         self.context = context
         self.on_sent = on_sent
-        self.silent_until_ts = 0
 
     async def publish(self, notification: SubscriptionNotification) -> DispatchResult:
-        if self._is_silent(notification):
-            return DispatchResult(sent=False, dropped=True, reason="silent_mode")
-
         result = self._build_event_result(notification)
         try:
             await self.context.send_message(notification.sub_user, result)
@@ -57,15 +52,6 @@ class SubscriptionNotificationDispatcher:
         await self._on_sent(notification)
         return DispatchResult(sent=True)
 
-    def set_silent_until_ts(self, silent_until_ts: int) -> None:
-        self.silent_until_ts = max(int(silent_until_ts), 0)
-
-    def is_silent_now(self, category: NotificationCategory = "dynamic") -> bool:
-        if category not in ("dynamic", "live"):
-            return False
-        now_ts = max(int(time.time()), 0)
-        return now_ts < self.silent_until_ts
-
     async def _on_sent(self, notification: SubscriptionNotification) -> None:
         hook = self.on_sent
         if hook is None:
@@ -73,17 +59,6 @@ class SubscriptionNotificationDispatcher:
         result = hook(notification)
         if isawaitable(result):
             await result
-
-    def _is_silent(self, notification: SubscriptionNotification) -> bool:
-        if notification.category not in ("dynamic", "live"):
-            return False
-        now_ts = max(int(time.time()), 0)
-        if now_ts >= self.silent_until_ts:
-            return False
-        logger.info(
-            f"订阅通知被静默丢弃: sub_user={notification.sub_user} category={notification.category} dyn_id={notification.dyn_id}"
-        )
-        return True
 
     @staticmethod
     def _build_event_result(

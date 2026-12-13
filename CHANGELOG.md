@@ -1,6 +1,15 @@
 # 更新日志 (Changelog)
 
+## [1.2.0] - 2026-12-14
 
+### 新增
+- AI 摘要新增模型下拉选择配置项（`ai_summary_provider_id`），留空时自动使用当前会话默认聊天模型。
+
+### 变更
+- 将插件自身原生解析/渲染与推送相关配置项（`rai`、`renderer_template`、`node`、`plain_push_template`、`plain_push_forward_template`）收纳至折叠分组 `native_push_settings`，支持旧配置自动迁移。
+- 将 `only_push_after_startup` 与 `reconnect_silent` 合并升级为 `startup_catchup_minutes`（启动时离线补推回溯时长，仅针对动态，启动阶段不补推开播与下播通知），移除旧重连静默机制，支持旧配置自动迁移。
+
+---
 
 ## [1.1.0] - 2026-12-13
 

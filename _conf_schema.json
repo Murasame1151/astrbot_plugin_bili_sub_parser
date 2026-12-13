@@ -72,41 +72,12 @@
         "hint": "相邻两个 UP 主任务的最小间隔（秒）。",
         "default": 20
     },
-    "only_push_after_startup": {
-        "description": "仅推送插件启用后发布的新内容",
-        "type": "bool",
-        "hint": "开启后，插件每次启动会记录启动时间戳，早于该时间发布的历史动态与已开播直播仅同步水位线/状态，不补推；仅推送启用之后新发布的内容。",
+    "startup_catchup_minutes": {
+        "description": "启动时离线补推回溯时长（分钟）",
+        "type": "int",
+        "hint": "控制插件启动时对历史未推动态的补推策略（直播开播/下播始终不补推，仅同步状态）：0 = 仅推送启动后发布的新动态（默认，防刷屏）；正整数 N = 允许补推启动前最近 N 分钟内的漏推动态，更早的仅同步水位线；-1 = 不限制发布时间，按单次推送上限全部补推。",
         "obvious_hint": true,
-        "default": true
-    },
-    "reconnect_silent": {
-        "description": "reconnect_silent",
-        "type": "bool",
-        "hint": "重连时静默：启动时若长时间未成功推送订阅通知，则先静默一段时间以消化积压。",
-        "default": false
-    },
-    "rai": {
-        "description": "render_as_image",
-        "type": "bool",
-        "hint": "是否以图片形式渲染转发动态、直播通知、订阅成功卡片及降级推送。",
-        "default": true
-    },
-    "renderer_template": {
-        "description": "renderer_template",
-        "type": "string",
-        "hint": "原生推送卡片的渲染模板（用于转发、直播与降级推送）。",
-        "options": [
-            "template_1",
-            "template_2",
-            "simple"
-        ],
-        "default": "template_2"
-    },
-    "node": {
-        "description": "node",
-        "type": "bool",
-        "hint": "是否以转发消息（节点）形式推送原生渲染消息。",
-        "default": false
+        "default": 0
     },
     "dynamic_limit": {
         "description": "dynamic_limit",
@@ -126,23 +97,61 @@
         "hint": "多会话复用解析与渲染结果的最大缓存条数。",
         "default": 32
     },
-    "plain_push_template": {
-        "description": "纯文本推送消息模板",
-        "type": "text",
-        "hint": "非图片原生推送模式下的动态消息模板，留空使用默认格式。可用变量: {name} {uid} {action} {title} {text} {url}。",
-        "default": ""
-    },
-    "plain_push_forward_template": {
-        "description": "纯文本推送转发内容模板",
-        "type": "text",
-        "hint": "非图片原生推送模式下的转发内容模板，留空使用默认格式。可用变量: {name} {uid} {title} {text} {url}。",
-        "default": ""
+    "native_push_settings": {
+        "description": "插件原生解析与推送设置",
+        "type": "object",
+        "hint": "本插件自身内置的渲染与推送配置（用于转发动态、直播通知，以及未启用 parser 或 parser 失败降级时；不影响外部 parser 插件自身的解析配置）。",
+        "collapsed": true,
+        "items": {
+            "rai": {
+                "description": "render_as_image",
+                "type": "bool",
+                "hint": "是否以图片形式渲染转发动态、直播通知及降级推送。",
+                "default": true
+            },
+            "renderer_template": {
+                "description": "renderer_template",
+                "type": "string",
+                "hint": "原生推送卡片的渲染模板（用于转发、直播与降级推送）。",
+                "options": [
+                    "template_1",
+                    "template_2",
+                    "simple"
+                ],
+                "default": "template_2"
+            },
+            "node": {
+                "description": "node",
+                "type": "bool",
+                "hint": "是否以转发消息（节点）形式推送原生渲染消息。",
+                "default": false
+            },
+            "plain_push_template": {
+                "description": "纯文本推送消息模板",
+                "type": "text",
+                "hint": "非图片原生推送模式下的动态消息模板，留空使用默认格式。可用变量: {name} {uid} {action} {title} {text} {url}。",
+                "default": ""
+            },
+            "plain_push_forward_template": {
+                "description": "纯文本推送转发内容模板",
+                "type": "text",
+                "hint": "非图片原生推送模式下的转发内容模板，留空使用默认格式。可用变量: {name} {uid} {title} {text} {url}。",
+                "default": ""
+            }
+        }
     },
     "enable_ai_summary": {
         "description": "enable_ai_summary",
         "type": "bool",
         "hint": "是否在动态推送后额外调用 AI 生成摘要（parser 推送与原生推送均支持）。",
         "default": false
+    },
+    "ai_summary_provider_id": {
+        "description": "AI 摘要模型",
+        "type": "string",
+        "hint": "可选，下拉选择用于生成动态 AI 摘要的模型提供商；留空时使用当前会话默认聊天模型。",
+        "default": "",
+        "_special": "select_provider"
     },
     "ai_summary_prompt": {
         "description": "ai_summary_prompt",

@@ -193,7 +193,6 @@
     elements.parserMeta.replaceChildren();
     addChip(elements.parserMeta, configuredName ? `指定插件: ${configuredName}` : "发现方式: 自动探测");
     if (found) addChip(elements.parserMeta, `当前插件: ${pluginName}`, ready ? "ok" : "warn");
-    if (apiModeLabel) addChip(elements.parserMeta, `接口: ${apiModeLabel}`);
     if (pushTypes.length) addChip(elements.parserMeta, `委托类型: ${pushTypes.join(" / ")}`);
     addChip(elements.parserMeta, fallbackNative ? "失败降级: 开启" : "失败降级: 关闭");
     if (elements.parserHint) {

@@ -10,6 +10,13 @@ import qrcode.constants
 from astrbot.api import logger
 from PIL import Image as PILImage
 
+from .constant import (
+    DEFAULT_STARTUP_CATCHUP_MINUTES,
+    LEGACY_RECONNECT_SILENT_CATCHUP_MINUTES,
+    NATIVE_PUSH_CONFIG_KEY,
+    NATIVE_PUSH_DEFAULTS,
+)
+
 
 def image_to_base64(image_source, mime_type: str = "image/png") -> str:
     """
@@ -61,6 +68,85 @@ def is_valid_url(url: str) -> bool:
 def is_valid_umo(umo: str) -> bool:
     pattern = r"([^:]+):\s*([^:]+):\s*(.+)"
     return re.match(pattern, umo) is not None
+
+
+def get_native_push_setting(cfg, key: str, default=None):
+    """读取插件自身原生渲染/推送配置，优先读取 native_push_settings，兼容旧版顶层键。"""
+    if default is None:
+        default = NATIVE_PUSH_DEFAULTS.get(key)
+    if not isinstance(cfg, dict):
+        return default
+    nested = cfg.get(NATIVE_PUSH_CONFIG_KEY)
+    if isinstance(nested, dict) and key in nested:
+        return nested[key]
+    if key in cfg:
+        return cfg[key]
+    return default
+
+
+def migrate_native_push_settings(cfg) -> bool:
+    """将旧版顶层原生推送配置迁移到 native_push_settings 下，避免升级后丢失配置。"""
+    if not isinstance(cfg, dict):
+        return False
+
+    legacy_keys = [key for key in NATIVE_PUSH_DEFAULTS if key in cfg]
+    if not legacy_keys:
+        return False
+
+    nested = cfg.get(NATIVE_PUSH_CONFIG_KEY)
+    if not isinstance(nested, dict):
+        nested = {}
+        cfg[NATIVE_PUSH_CONFIG_KEY] = nested
+
+    for key in legacy_keys:
+        legacy_value = cfg.pop(key)
+        default_value = NATIVE_PUSH_DEFAULTS[key]
+        if key not in nested or nested[key] == default_value:
+            nested[key] = legacy_value
+
+    return True
+
+
+def parse_startup_catchup_minutes(
+    value, default: int = DEFAULT_STARTUP_CATCHUP_MINUTES
+) -> int:
+    """解析启动回溯补推分钟数：0=仅推送启动后新内容，>0=回溯 N 分钟，<0=不限制。"""
+    if isinstance(value, bool):
+        return 0 if value else -1
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def migrate_startup_catchup_settings(cfg) -> bool:
+    """将旧版 only_push_after_startup / reconnect_silent 迁移为 startup_catchup_minutes。"""
+    if not isinstance(cfg, dict):
+        return False
+
+    has_only_after = "only_push_after_startup" in cfg
+    has_reconnect = "reconnect_silent" in cfg
+    if not has_only_after and not has_reconnect:
+        return False
+
+    legacy_only_after = cfg.pop("only_push_after_startup", None)
+    legacy_reconnect = cfg.pop("reconnect_silent", None)
+
+    current_val = cfg.get("startup_catchup_minutes", DEFAULT_STARTUP_CATCHUP_MINUTES)
+    if (
+        "startup_catchup_minutes" not in cfg
+        or parse_startup_catchup_minutes(current_val) == DEFAULT_STARTUP_CATCHUP_MINUTES
+    ):
+        if legacy_only_after is False:
+            cfg["startup_catchup_minutes"] = (
+                LEGACY_RECONNECT_SILENT_CATCHUP_MINUTES
+                if bool(legacy_reconnect)
+                else -1
+            )
+        else:
+            cfg["startup_catchup_minutes"] = DEFAULT_STARTUP_CATCHUP_MINUTES
+
+    return True
 
 
 def parse_bilibili_uid(value) -> int:

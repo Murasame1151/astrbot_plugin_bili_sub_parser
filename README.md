@@ -22,8 +22,8 @@
   - UID 级任务池去重轮询、类型过滤（`video` / `draw` / `article` / `forward` / `lottery` / `live` / `live_end` / `forward_lottery`）
   - **白名单（仅推送匹配）+ 黑名单（过滤排除）双正则筛选**，覆盖 **视频 / 图文 / 专栏 / 转发** 的标题与正文，支持 `title:`（仅匹配标题）与 `body:`（仅匹配正文）作用域前缀
   - 群聊 `@全体成员`（带群管理员权限与剩余次数校验）、`live_atall`、`@特定订阅者`（`at_sub` / `unat_sub`）
-  - **启用后增量推送保护**（`only_push_after_startup`，默认开启）：记录插件启动时间戳 `startup_ts`，早于启动时间发布的历史动态与已开播直播仅同步水位线/状态，不补推历史积压
-  - 重连静默保护（`reconnect_silent`）、动态推送后可选 AI 摘要（`enable_ai_summary`）
+  - **启动离线补推回溯保护**（`startup_catchup_minutes`，默认 `0`）：`0` 表示仅推送插件启动后发布的新动态；正数 `N` 表示允许补推启动前最近 `N` 分钟内的漏推动态，更早的历史仅同步水位线；`-1` 表示不限发布时间按 `dynamic_limit` 补推（启动阶段不补推直播开播与下播通知，仅同步状态）
+  - 动态推送后可选 AI 摘要（`enable_ai_summary` / `ai_summary_provider_id`）
   - AstrBot Dashboard 侧边栏 **Web 订阅管理页面**（可视化增删改查订阅、UP 主资料查询、查看各 UP 主最近一条符合条件的消息与发布时间、一键测试推送、自定义原生卡片头像）
 - **可选联动兼容解析插件推送**
   - 订阅触发 **视频 (`DYNAMIC_TYPE_AV`)、图文/文字 (`DYNAMIC_TYPE_DRAW` / `DYNAMIC_TYPE_WORD`)、专栏 (`DYNAMIC_TYPE_ARTICLE`)** 后，自动探测并调用已安装的兼容解析插件执行解析与发送，直接共享其视频画质、编码、PCDN 过滤、转发阈值、长图分页等配置
@@ -120,10 +120,10 @@
 | `parser_send_header` | `true` | 解析推送前是否附带更新提示头、原链接与 `@` 提醒 |
 | `parser_fallback_to_native` | `true` | 未安装解析插件或解析失败时自动降级为原生推送 |
 | `reuse_parser_credential` | `true` | 优先复用已联动解析插件的 B站登录凭据 |
-| `only_push_after_startup` | `true` | 仅推送插件启动之后发布的新动态与新开播直播 |
+| `startup_catchup_minutes` | `0` | 启动时离线补推回溯时长（分钟，仅作用于动态；不补推开播/下播）：`0` 仅推启动后新动态，正数 `N` 回溯 `N` 分钟，`-1` 不限时间 |
 | `interval_secs` / `task_gap_secs` | `300` / `20` | 单 UP 主轮询周期（秒）与相邻任务最小间隔（秒） |
-| `rai` / `renderer_template` | `true` / `template_2` | 原生推送（转发/直播/降级）是否渲染图片及模板样式 |
-| `enable_ai_summary` | `false` | 动态推送后是否额外调用 LLM 生成内容摘要 |
+| `native_push_settings` | 折叠分组 | 插件自身原生渲染与推送设置（含 `rai`、`renderer_template`、`node` 及纯文本推送模板，用于转发/直播/降级） |
+| `enable_ai_summary` / `ai_summary_provider_id` | `false` / `""` | 动态推送后是否调用 AI 生成摘要及可选摘要模型（留空使用当前会话默认模型） |
 
 ---
 

@@ -19,6 +19,8 @@ from ..bili_client import BiliClient
 from ..core.constant import (
     BANNER_PATH,
     DEFAULT_PARSER_PUSH_TYPES,
+    DEFAULT_STARTUP_CATCHUP_MINUTES,
+    LEGACY_RECONNECT_SILENT_CATCHUP_MINUTES,
     LOGO_PATH,
     PARSER_PUSH_TYPE_TO_DYNAMIC_TYPES,
 )
@@ -31,8 +33,10 @@ from ..core.models import (
 )
 from ..core.utils import (
     create_qrcode,
+    get_native_push_setting,
     image_to_base64,
     is_height_valid,
+    parse_startup_catchup_minutes,
     render_text_to_plain,
 )
 from .dispatcher import (
@@ -88,24 +92,44 @@ class DynamicListener:
         self.startup_ts = (
             max(0, int(startup_ts)) if startup_ts is not None else int(time.time())
         )
-        self.only_push_after_startup = bool(
-            cfg.get("only_push_after_startup", True)
-        )
+        if "startup_catchup_minutes" in cfg:
+            self.startup_catchup_minutes = parse_startup_catchup_minutes(
+                cfg.get("startup_catchup_minutes"),
+                default=DEFAULT_STARTUP_CATCHUP_MINUTES,
+            )
+        elif "only_push_after_startup" in cfg:
+            if bool(cfg.get("only_push_after_startup", True)):
+                self.startup_catchup_minutes = 0
+            elif bool(cfg.get("reconnect_silent", False)):
+                self.startup_catchup_minutes = LEGACY_RECONNECT_SILENT_CATCHUP_MINUTES
+            else:
+                self.startup_catchup_minutes = -1
+        else:
+            self.startup_catchup_minutes = DEFAULT_STARTUP_CATCHUP_MINUTES
 
         self.interval_secs = max(1, int(cfg.get("interval_secs", 300)))
         self.task_gap_secs = self._parse_float(cfg.get("task_gap_secs"), 20, minimum=0)
-        self.rai = cfg.get("rai", True)
-        self.node = cfg.get("node", False)
+        self.rai = bool(get_native_push_setting(cfg, "rai", True))
+        self.node = bool(get_native_push_setting(cfg, "node", False))
         self.dynamic_limit = cfg.get("dynamic_limit", 5)
         self.render_cache: OrderedDict[str, Dict[str, Any]] = OrderedDict()
         self.render_cache_limit = int(cfg.get("render_cache_limit", 32))
-        self.plain_push_template = (cfg.get("plain_push_template", "") or "").strip()
+        self.plain_push_template = (
+            str(get_native_push_setting(cfg, "plain_push_template", "") or "").strip()
+        )
         self.plain_push_forward_template = (
-            cfg.get("plain_push_forward_template", "") or ""
-        ).strip()
+            str(
+                get_native_push_setting(cfg, "plain_push_forward_template", "") or ""
+            ).strip()
+        )
         self.enable_ai_summary = bool(cfg.get("enable_ai_summary", False))
+        self.ai_summary_provider_id = (
+            str(cfg.get("ai_summary_provider_id", "") or "").strip()
+        )
         self.ai_summary_prompt = (cfg.get("ai_summary_prompt", "") or "").strip()
         self.ai_summary_cache: OrderedDict[str, str] = OrderedDict()
+        # 记录本次启动后已完成首次直播状态同步的订阅，避免启动阶段补推离线期间的开播/下播通知
+        self._synced_live_keys: Set[Tuple[str, int]] = set()
 
         # parser 联动推送配置
         self.enable_parser_push = bool(cfg.get("enable_parser_push", True))
@@ -125,6 +149,12 @@ class DynamicListener:
                 if norm_key not in self.parser_push_types:
                     self.parser_push_types.append(norm_key)
                 self.parser_dynamic_types.update(dyn_types)
+
+    def get_min_push_ts(self) -> int:
+        """返回本次启动允许推送的最早发布时间戳（0 表示不限制发布时间）。"""
+        if self.startup_catchup_minutes < 0:
+            return 0
+        return max(0, self.startup_ts - self.startup_catchup_minutes * 60)
 
     def clear_render_cache(self) -> None:
         """清理已渲染消息缓存，使头像等全局视觉设置立即生效。"""
@@ -293,7 +323,7 @@ class DynamicListener:
                     sub_user, uid, latest_matched, only_if_newer=True
                 )
 
-            min_pub_ts = self.startup_ts if self.only_push_after_startup else 0
+            min_pub_ts = self.get_min_push_ts()
             result_list = self._parse_and_filter_dynamics(
                 dyn, sub_data, min_pub_ts=min_pub_ts
             )
@@ -576,21 +606,30 @@ class DynamicListener:
                 captions.append("")
         return captions
 
+    async def _resolve_ai_summary_provider_id(self, sub_user: str) -> str:
+        if self.ai_summary_provider_id:
+            return self.ai_summary_provider_id
+        provider_id = await self.context.get_current_chat_provider_id(umo=sub_user)
+        return str(provider_id or "").strip()
+
     async def _generate_ai_summary(
         self, sub_user: str, payload: Any, dyn_id: Optional[str] = None
     ) -> str:
         if not self.enable_ai_summary:
             return ""
 
-        if dyn_id and dyn_id in self.ai_summary_cache:
-            logger.debug(f"AI总结命中缓存: dyn_id={dyn_id}")
-            return self.ai_summary_cache[dyn_id]
-
         try:
-            provider_id = await self.context.get_current_chat_provider_id(umo=sub_user)
+            provider_id = await self._resolve_ai_summary_provider_id(sub_user)
             if not provider_id:
                 logger.info(f"会话 {sub_user} 未配置聊天模型，已跳过动态摘要。")
                 return ""
+
+            cache_key = f"{provider_id}:{dyn_id}" if dyn_id else None
+            if cache_key and cache_key in self.ai_summary_cache:
+                logger.debug(
+                    f"AI总结命中缓存: dyn_id={dyn_id} provider_id={provider_id}"
+                )
+                return self.ai_summary_cache[cache_key]
 
             image_urls = [
                 url.strip().replace("http://", "https://")
@@ -631,8 +670,8 @@ class DynamicListener:
 
             summary_text = (getattr(llm_resp, "completion_text", "") or "").strip()
 
-            if dyn_id and summary_text:
-                self.ai_summary_cache[dyn_id] = summary_text
+            if cache_key and summary_text:
+                self.ai_summary_cache[cache_key] = summary_text
                 while len(self.ai_summary_cache) > self.render_cache_limit:
                     self.ai_summary_cache.popitem(last=False)
 
@@ -732,8 +771,6 @@ class DynamicListener:
                     dyn_id=dyn_id,
                     category="dynamic",
                 )
-                if outcome.dropped_silent:
-                    return
                 if outcome.handled:
                     logger.info(
                         f"动态推送完成(parser解析): sub_user={sub_user} "
@@ -1109,6 +1146,10 @@ class DynamicListener:
         self, sub_user: str, sub_data: SubscriptionRecord, live_room: Dict[str, Any]
     ):
         """处理并发送直播状态变更通知（保留 astrbot_plugin_bilibili 原有渲染推送逻辑）。"""
+        live_key = (sub_user, int(sub_data.uid))
+        is_first_live_sync = live_key not in self._synced_live_keys
+        self._synced_live_keys.add(live_key)
+
         current_unix_ts = int(time.time())
         is_live_now, is_live_started, is_live_ended = self._evaluate_live_transition(
             sub_data, live_room
@@ -1138,20 +1179,28 @@ class DynamicListener:
             await self.data_manager.update_last_matched(
                 sub_user, sub_data.uid, live_matched, only_if_newer=True
             )
-            if (
-                self.only_push_after_startup
-                and current_live_start_ts > 0
-                and current_live_start_ts < self.startup_ts
-            ):
+            started_before_startup = (
+                current_live_start_ts > 0 and current_live_start_ts < self.startup_ts
+            ) or (is_first_live_sync and current_live_start_ts <= 0)
+            if started_before_startup:
                 logger.info(
                     f"UP 「{user_name}」 直播开始时间({current_live_start_ts})早于插件启动时间({self.startup_ts})，"
-                    "仅同步直播状态，跳过开播推送。"
+                    "启动离线补推不补推开播通知，仅同步直播状态。"
                 )
             else:
                 text = f"📣 你订阅的UP 「{user_name}」 开播了！"
         if is_live_ended:
             cached_live_start_ts = int(sub_data.last_live_start_ts or 0)
             live_start_ts = max(current_live_start_ts, cached_live_start_ts)
+            sub_data.last_live_start_ts = 0
+            await self.data_manager.update_live_status(sub_user, sub_data.uid, False)
+            if is_first_live_sync:
+                logger.info(
+                    f"UP 「{user_name}」 首次状态同步检测到已下播，启动离线补推不补推下播通知，仅同步直播状态。"
+                )
+                return
+            if "live_end" in sub_data.filter_types:
+                return
             live_duration_seconds = self._calc_live_duration_seconds(
                 current_unix_ts, live_start_ts
             )
@@ -1163,10 +1212,6 @@ class DynamicListener:
                 )
             else:
                 text = f"📣 你订阅的UP 「{user_name}」 下播了！"
-            sub_data.last_live_start_ts = 0
-            await self.data_manager.update_live_status(sub_user, sub_data.uid, False)
-            if "live_end" in sub_data.filter_types:
-                return
         if text:
             payload = self._build_live_payload(live_room, text)
             with_atall = await self._check_atall_permission(
@@ -1392,7 +1437,7 @@ class DynamicListener:
             if min_pub_ts > 0 and pub_ts > 0 and pub_ts < min_pub_ts:
                 if log_skips:
                     logger.info(
-                        f"动态 {dyn_id} 发布时间({pub_ts})早于插件启用时间({min_pub_ts})，仅更新水位线，跳过推送。"
+                        f"动态 {dyn_id} 发布时间({pub_ts})早于启动回溯下限({min_pub_ts})，仅更新水位线，跳过推送。"
                     )
                 result_list.append(
                     DynamicParseResult.skip(dyn_id, "before_startup", pub_ts=pub_ts)
