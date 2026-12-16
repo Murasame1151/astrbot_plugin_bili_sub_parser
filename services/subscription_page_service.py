@@ -7,7 +7,7 @@ from typing import Any
 from ..core.constant import VALID_FILTER_TYPES
 from ..core.data_manager import DataManager
 from ..core.models import SubscriptionRecord
-from ..core.utils import is_valid_umo, parse_bilibili_uid
+from ..core.utils import is_valid_umo, parse_bilibili_uid, split_regex_scope
 from .subscription_service import SubscriptionApplyResult, SubscriptionService
 
 MAX_FILTER_REGEX_COUNT = 20
@@ -40,12 +40,7 @@ def _validate_regex_list(raw_regex: Any, label: str) -> list[str]:
     if any(len(item) > MAX_FILTER_REGEX_LENGTH for item in patterns):
         raise ValueError(f"单条{label}最长 {MAX_FILTER_REGEX_LENGTH} 个字符。")
     for regex_pattern in patterns:
-        expr = regex_pattern
-        lowered = regex_pattern.lower()
-        if lowered.startswith("title:"):
-            expr = regex_pattern[6:]
-        elif lowered.startswith("body:"):
-            expr = regex_pattern[5:]
+        _, expr = split_regex_scope(regex_pattern)
         if not expr:
             raise ValueError(f"无效的正则表达式：{regex_pattern}（前缀后内容不能为空）。")
         try:
@@ -123,15 +118,23 @@ class SubscriptionPageService:
         }
 
     @staticmethod
+    def validate_umo(umo: Any) -> str:
+        valid_umo = str(umo or "").strip()
+        if len(valid_umo) > 300 or not is_valid_umo(valid_umo):
+            raise ValueError("UMO 格式无效。")
+        return valid_umo
+
+    @classmethod
+    def parse_identifier(cls, umo: Any, uid: Any) -> tuple[str, int]:
+        return cls.validate_umo(umo), parse_bilibili_uid(uid)
+
+    @staticmethod
     def parse_input(payload: Any) -> PageSubscriptionInput:
         """严格验证 Page 写入载荷，避免未受信任输入进入订阅数据。"""
         if not isinstance(payload, dict):
             raise TypeError("请求体必须是 JSON 对象。")
 
-        umo = str(payload.get("umo", "")).strip()
-        if len(umo) > 300 or not is_valid_umo(umo):
-            raise ValueError("UMO 格式无效。")
-
+        umo = SubscriptionPageService.validate_umo(payload.get("umo"))
         uid = parse_bilibili_uid(payload.get("uid"))
 
         raw_types = payload.get("filter_types", [])
@@ -197,18 +200,9 @@ class SubscriptionPageService:
         return result, previous is not None
 
     async def delete_subscription(self, umo: Any, uid: Any) -> bool:
-        valid_umo, valid_uid = self._parse_identifier(umo, uid)
+        valid_umo, valid_uid = self.parse_identifier(umo, uid)
         return await self.subscription_service.remove(valid_umo, valid_uid)
 
     async def delete_session(self, umo: Any) -> bool:
-        valid_umo = str(umo or "").strip()
-        if len(valid_umo) > 300 or not is_valid_umo(valid_umo):
-            raise ValueError("UMO 格式无效。")
+        valid_umo = self.validate_umo(umo)
         return await self.subscription_service.remove_all_for_session(valid_umo)
-
-    @staticmethod
-    def _parse_identifier(umo: Any, uid: Any) -> tuple[str, int]:
-        valid_umo = str(umo or "").strip()
-        if len(valid_umo) > 300 or not is_valid_umo(valid_umo):
-            raise ValueError("UMO 格式无效。")
-        return valid_umo, parse_bilibili_uid(uid)

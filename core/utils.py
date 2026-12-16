@@ -1,68 +1,37 @@
-import base64
-import html
-import io
-import os
+from __future__ import annotations
+
 import re
+from typing import Any, Tuple
 from urllib.parse import urlparse
 
-import qrcode
-import qrcode.constants
-from astrbot.api import logger
-from PIL import Image as PILImage
-
 from .constant import (
+    AI_SUMMARY_CONFIG_KEY,
+    AUTH_NETWORK_CONFIG_KEY,
+    CONFIG_GROUPS_DEFAULTS,
     DEFAULT_STARTUP_CATCHUP_MINUTES,
+    DEPRECATED_V1_CONFIG_KEYS,
     LEGACY_RECONNECT_SILENT_CATCHUP_MINUTES,
-    NATIVE_PUSH_CONFIG_KEY,
-    NATIVE_PUSH_DEFAULTS,
+    PUSH_SUB_CONFIG_KEY,
 )
-
-
-def image_to_base64(image_source, mime_type: str = "image/png") -> str:
-    """
-    将图片对象或文件路径转为Base64 Data URI
-    :param image_source: PIL Image对象 或 图片文件路径
-    :param mime_type: 图片MIME类型，默认image/png
-    :return: Base64 Data URI字符串
-    """
-    buffer = io.BytesIO()
-
-    # 处理PIL Image对象
-    if hasattr(image_source, "save"):
-        image_source.save(buffer, format=mime_type.split("/")[-1])
-    # 处理文件路径
-    elif isinstance(image_source, str):
-        with open(image_source, "rb") as f:
-            buffer.write(f.read())
-    else:
-        raise ValueError("Unsupported image source type")
-
-    base64_str = base64.b64encode(buffer.getvalue()).decode("utf-8")
-    return f"data:{mime_type};base64,{base64_str}"
-
-
-def create_qrcode(url):
-    if not is_valid_url(url):
-        return ""
-    qr = qrcode.QRCode(
-        version=1,
-        error_correction=qrcode.constants.ERROR_CORRECT_L,
-        box_size=10,
-        border=1,
-    )
-    qr.add_data(url)
-    qr.make(fit=True)
-    qr_image = qr.make_image(fill_color="#fb7299", back_color="white")
-    url = image_to_base64(qr_image)
-    return url
 
 
 def is_valid_url(url: str) -> bool:
     try:
         parsed = urlparse(url)
-        return all([parsed.scheme, parsed.netloc])
+        return all([parsed.scheme in {"http", "https"}, parsed.netloc])
     except ValueError:
         return False
+
+
+def normalize_http_url(url: Any) -> str:
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("//"):
+        return f"https:{raw}"
+    if raw.startswith("http://") or raw.startswith("https://"):
+        return raw
+    return f"https://{raw}"
 
 
 def is_valid_umo(umo: str) -> bool:
@@ -70,86 +39,7 @@ def is_valid_umo(umo: str) -> bool:
     return re.match(pattern, umo) is not None
 
 
-def get_native_push_setting(cfg, key: str, default=None):
-    """读取插件自身原生渲染/推送配置，优先读取 native_push_settings，兼容旧版顶层键。"""
-    if default is None:
-        default = NATIVE_PUSH_DEFAULTS.get(key)
-    if not isinstance(cfg, dict):
-        return default
-    nested = cfg.get(NATIVE_PUSH_CONFIG_KEY)
-    if isinstance(nested, dict) and key in nested:
-        return nested[key]
-    if key in cfg:
-        return cfg[key]
-    return default
-
-
-def migrate_native_push_settings(cfg) -> bool:
-    """将旧版顶层原生推送配置迁移到 native_push_settings 下，避免升级后丢失配置。"""
-    if not isinstance(cfg, dict):
-        return False
-
-    legacy_keys = [key for key in NATIVE_PUSH_DEFAULTS if key in cfg]
-    if not legacy_keys:
-        return False
-
-    nested = cfg.get(NATIVE_PUSH_CONFIG_KEY)
-    if not isinstance(nested, dict):
-        nested = {}
-        cfg[NATIVE_PUSH_CONFIG_KEY] = nested
-
-    for key in legacy_keys:
-        legacy_value = cfg.pop(key)
-        default_value = NATIVE_PUSH_DEFAULTS[key]
-        if key not in nested or nested[key] == default_value:
-            nested[key] = legacy_value
-
-    return True
-
-
-def parse_startup_catchup_minutes(
-    value, default: int = DEFAULT_STARTUP_CATCHUP_MINUTES
-) -> int:
-    """解析启动回溯补推分钟数：0=仅推送启动后新内容，>0=回溯 N 分钟，<0=不限制。"""
-    if isinstance(value, bool):
-        return 0 if value else -1
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
-
-
-def migrate_startup_catchup_settings(cfg) -> bool:
-    """将旧版 only_push_after_startup / reconnect_silent 迁移为 startup_catchup_minutes。"""
-    if not isinstance(cfg, dict):
-        return False
-
-    has_only_after = "only_push_after_startup" in cfg
-    has_reconnect = "reconnect_silent" in cfg
-    if not has_only_after and not has_reconnect:
-        return False
-
-    legacy_only_after = cfg.pop("only_push_after_startup", None)
-    legacy_reconnect = cfg.pop("reconnect_silent", None)
-
-    current_val = cfg.get("startup_catchup_minutes", DEFAULT_STARTUP_CATCHUP_MINUTES)
-    if (
-        "startup_catchup_minutes" not in cfg
-        or parse_startup_catchup_minutes(current_val) == DEFAULT_STARTUP_CATCHUP_MINUTES
-    ):
-        if legacy_only_after is False:
-            cfg["startup_catchup_minutes"] = (
-                LEGACY_RECONNECT_SILENT_CATCHUP_MINUTES
-                if bool(legacy_reconnect)
-                else -1
-            )
-        else:
-            cfg["startup_catchup_minutes"] = DEFAULT_STARTUP_CATCHUP_MINUTES
-
-    return True
-
-
-def parse_bilibili_uid(value) -> int:
+def parse_bilibili_uid(value: Any) -> int:
     """解析 Bilibili UID，并将无法转换的超长输入转为可控错误。"""
     if isinstance(value, bool):
         raise TypeError("UID 必须是正整数。")
@@ -165,72 +55,151 @@ def parse_bilibili_uid(value) -> int:
     return uid
 
 
-def render_text_to_plain(text: str) -> str:
-    """将渲染用的 HTML 片段转换为纯文本。"""
-    if not text:
-        return ""
-
-    plain = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
-    plain = re.sub(r"<a [^>]*>(.*?)</a>", r"\1", plain, flags=re.IGNORECASE)
-    plain = re.sub(r"<img [^>]*>", "", plain, flags=re.IGNORECASE)
-    plain = re.sub(r"</?[^>]+>", "", plain)
-    plain = html.unescape(plain)
-    lines = [line.strip() for line in plain.splitlines()]
-    return "\n".join(line for line in lines if line)
-
-
-def parse_rich_text(summary, topic):
-    text = "<br>".join(filter(None, summary["text"].split("\n")))
-    # 真正的话题
-    if topic:
-        topic_link = f"<a href='{topic['jump_url']}'># {topic['name']}</a>"
-        text = f"# {topic_link}<br>" + text
-    # 获取富文本节点
-    rich_text_nodes = summary["rich_text_nodes"]
-    for node in rich_text_nodes:
-        # 表情包
-        if node["type"] == "RICH_TEXT_NODE_TYPE_EMOJI":
-            emoji_info = node["emoji"]
-            placeholder = emoji_info["text"]  # 例如 "[脱单doge]"
-            img_tag = f"<img src='{emoji_info['icon_url']}'>"
-            # 替换文本中的占位符
-            text = text.replace(placeholder, img_tag)
-        # 话题形如"#一个话题#"，实际是跳转搜索
-        elif node["type"] == "RICH_TEXT_NODE_TYPE_TOPIC":
-            topic_info = node["text"]
-            topic_url = node["jump_url"]
-            topic_tag = f"<a href='https:{topic_url}'>{topic_info}</a>"
-            # 替换文本中的占位符
-            text = text.replace(topic_info, topic_tag)
-
-    return text
-
-
-def is_height_valid(
-    img_path: str, platform_id: str = "", max_height: int = 25000
-) -> bool:
-    """
-    检查图片是否可以作为 Image 发送（而非 File）。
-    不同平台对图片尺寸有不同限制。
-    """
+def parse_startup_catchup_minutes(
+    value: Any, default: int = DEFAULT_STARTUP_CATCHUP_MINUTES
+) -> int:
+    """解析启动回溯补推分钟数：0=仅推送启动后新内容，>0=回溯 N 分钟，<0=不限制。"""
+    if isinstance(value, bool):
+        return 0 if value else -1
     try:
-        file_size = os.path.getsize(img_path)
-        if file_size > 10 * 1024 * 1024:
-            return False
+        return int(value)
+    except (TypeError, ValueError):
+        return default
 
-        with PILImage.open(img_path) as img:
-            width, height = img.size
 
-            if platform_id == "telegram":
-                if (width + height) > 10000:
-                    return False
-                longer = max(width, height)
-                shorter = min(width, height)
-                if shorter > 0 and (longer / shorter) > 20:
-                    return False
-                return True
+def get_grouped_setting(cfg: Any, group_key: str, key: str, default: Any = None) -> Any:
+    """读取折叠分组下的配置项，优先读取分组内键，兼容回退顶层键与默认值。"""
+    group_defaults = CONFIG_GROUPS_DEFAULTS.get(group_key, {})
+    if default is None and key in group_defaults:
+        default = group_defaults[key]
+    if not isinstance(cfg, dict):
+        return default
+    nested = cfg.get(group_key)
+    if isinstance(nested, dict) and key in nested:
+        return nested[key]
+    if key in cfg:
+        return cfg[key]
+    return default
 
-            return height <= max_height
-    except Exception as e:
-        logger.error(f"无法打开图片 {img_path} 进行尺寸检查: {e}")
+
+def get_settings(cfg: Any, group: str) -> dict[str, Any]:
+    return {
+        key: get_grouped_setting(cfg, group, key, default)
+        for key, default in CONFIG_GROUPS_DEFAULTS[group].items()
+    }
+
+
+def _ensure_group_dict(cfg: dict, group_key: str) -> dict:
+    nested = cfg.get(group_key)
+    if not isinstance(nested, dict):
+        nested = {}
+        cfg[group_key] = nested
+    return nested
+
+
+def migrate_v2_config(cfg: Any) -> bool:
+    """
+    平滑迁移旧版顶层配置到 v2.0.0 四大折叠分组：
+    1. only_push_after_startup / reconnect_silent -> push_sub_settings.startup_catchup_minutes
+    2. reuse_parser_credential -> auth_network_settings.reuse_external_cookie
+    3. 将四大分组内原顶层键迁移至对应分组（仅当分组内尚未修改、仍等于默认值时覆盖，避免覆盖新设置）
+    4. 清理已废弃的跨插件联动与 HTML 模板旧键
+    """
+    if not isinstance(cfg, dict):
         return False
+
+    changed = False
+
+    # 1. 启动回溯窗口旧键迁移
+    has_only_after = "only_push_after_startup" in cfg
+    has_reconnect = "reconnect_silent" in cfg
+    if has_only_after or has_reconnect:
+        legacy_only_after = cfg.pop("only_push_after_startup", None)
+        legacy_reconnect = cfg.pop("reconnect_silent", None)
+        push_group = _ensure_group_dict(cfg, PUSH_SUB_CONFIG_KEY)
+        current_val = push_group.get(
+            "startup_catchup_minutes",
+            cfg.get("startup_catchup_minutes", DEFAULT_STARTUP_CATCHUP_MINUTES),
+        )
+        if (
+            parse_startup_catchup_minutes(current_val)
+            == DEFAULT_STARTUP_CATCHUP_MINUTES
+        ):
+            if legacy_only_after is False:
+                push_group["startup_catchup_minutes"] = (
+                    LEGACY_RECONNECT_SILENT_CATCHUP_MINUTES
+                    if bool(legacy_reconnect)
+                    else -1
+                )
+            else:
+                push_group["startup_catchup_minutes"] = DEFAULT_STARTUP_CATCHUP_MINUTES
+        changed = True
+
+    # 2. reuse_parser_credential -> auth_network_settings.reuse_external_cookie
+    if "reuse_parser_credential" in cfg:
+        legacy_reuse = bool(cfg.pop("reuse_parser_credential"))
+        auth_group = _ensure_group_dict(cfg, AUTH_NETWORK_CONFIG_KEY)
+        if (
+            "reuse_external_cookie" not in auth_group
+            or auth_group.get("reuse_external_cookie") is True
+        ):
+            auth_group["reuse_external_cookie"] = legacy_reuse
+        changed = True
+
+    # 3. 迁移四大分组的原顶层键到对应分组
+    for group_key, defaults in CONFIG_GROUPS_DEFAULTS.items():
+        legacy_keys = [key for key in defaults if key in cfg]
+        if not legacy_keys:
+            continue
+        nested = _ensure_group_dict(cfg, group_key)
+        for key in legacy_keys:
+            legacy_val = cfg.pop(key)
+            default_val = defaults[key]
+            if key not in nested or nested[key] == default_val:
+                nested[key] = legacy_val
+        changed = True
+
+    # 4. 清理已废弃键（含旧版顶层键及分组内已移除键）
+    for old_key in DEPRECATED_V1_CONFIG_KEYS:
+        if old_key in cfg:
+            cfg.pop(old_key, None)
+            changed = True
+
+    ai_group = cfg.get(AI_SUMMARY_CONFIG_KEY)
+    if isinstance(ai_group, dict) and "enable_bili_ai_summary" in ai_group:
+        ai_group.pop("enable_bili_ai_summary", None)
+        changed = True
+
+    return changed
+
+
+def format_duration(seconds: int) -> str:
+    """将秒数格式化为友好时长文案（如 1小时23分 / 03:45）。"""
+    total = max(0, int(seconds or 0))
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours > 0:
+        return f"{hours}小时{minutes}分" if minutes > 0 else f"{hours}小时"
+    if minutes > 0:
+        return f"{minutes}分{secs}秒" if secs > 0 else f"{minutes}分钟"
+    return f"{secs}秒"
+
+
+def split_regex_scope(pattern: str) -> Tuple[str, str]:
+    """解析正则前缀作用域：title: / body: / any。"""
+    raw = (pattern or "").strip()
+    lowered = raw.lower()
+    if lowered.startswith("title:"):
+        return "title", raw[6:]
+    if lowered.startswith("body:"):
+        return "body", raw[5:]
+    return "any", raw
+
+
+def format_video_duration(seconds: int) -> str:
+    total = max(0, int(seconds or 0))
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours > 0:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes:02d}:{secs:02d}"

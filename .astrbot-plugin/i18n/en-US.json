@@ -1,110 +1,135 @@
 {
   "metadata": {
     "display_name": "Bilibili Sub Parser",
-    "short_desc": "Bilibili UP subscription monitor with optional parser plugin integration",
-    "desc": "Monitors Bilibili UP dynamics and live status based on astrbot_plugin_bilibili's subscription logic, optionally delegating video/draw/article pushes to a compatible parser plugin with native fallback, while keeping native rendering for reposts and live notifications."
+    "short_desc": "Self-contained Bilibili UP subscription monitor, parser, downloader, and PIL card renderer",
+    "desc": "Lightweight, self-contained Bilibili UP dynamic & live monitor for AstrBot with 3-stage configurable delivery (header text + URL, Bili-pink pure-PIL preview card, downloaded MP4 videos & paginated article long-images) and optional read-only Cookie reuse from other installed plugins."
   },
   "views": {
     "subscription-manager": {
       "title": "Subscription Manager",
-      "description": "View, filter, and maintain Bilibili uploader subscriptions, with parser linkage and login diagnostics."
+      "description": "Manage Bilibili uploader subscriptions, inspect latest matched posts, trigger 3-stage test pushes, and verify Bilibili Cookie status."
     }
   },
   "config": {
-    "enable_parser_push": {
-      "description": "Enable Parser Push",
-      "hint": "Delegate video, draw/word, and article subscription updates to an installed compatible parser plugin, with optional native fallback."
-    },
-    "parser_push_types": {
-      "description": "Dynamic Types for Parser",
-      "hint": "Select which dynamic types are sent via parser (video, draw, article). Reposts and live notifications always use native rendering."
-    },
-    "parser_send_header": {
-      "description": "Send Update Header Before Parser",
-      "hint": "Send a brief notification header with uploader action, original link, and @mentions before parser output."
-    },
-    "parser_fallback_to_native": {
-      "description": "Fallback to Native Push on Error",
-      "hint": "Automatically fall back to native card/plain push if parser is unavailable or fails."
-    },
-    "reuse_parser_credential": {
-      "description": "Reuse Parser Bilibili Credential",
-      "hint": "Prefer reusing the Bilibili login credential from the linked parser plugin, falling back to /bili_login or sessdata."
-    },
-    "parser_plugin_name": {
-      "description": "Parser Plugin Name",
-      "hint": "Optional unique plugin name of a compatible parser plugin. Leave blank to auto-discover."
-    },
-    "sessdata": {
-      "description": "Bilibili SESSDATA (Fallback)",
-      "hint": "Fallback Bilibili SESSDATA cookie when neither parser credential nor /bili_login is used."
-    },
-    "proxy": {
-      "description": "Proxy",
-      "hint": "Proxy address for Bilibili subscription polling API requests. Leave blank to avoid modifying global proxy settings."
-    },
-    "interval_secs": {
-      "description": "Polling Interval (seconds)",
-      "hint": "Detection interval per uploader in seconds. Default: 300s."
-    },
-    "task_gap_secs": {
-      "description": "Task Gap (seconds)",
-      "hint": "Minimum interval between consecutive uploader tasks in seconds."
-    },
-    "startup_catchup_minutes": {
-      "description": "Startup Catch-up Window (minutes)",
-      "hint": "Controls how unpushed dynamics are handled on startup (live start/end notifications are never caught up and only sync state): 0 = only push dynamics published after startup (default); positive N = catch up dynamics published within N minutes before startup (older items advance watermarks only); -1 = no time limit (bounded by max dynamics per push)."
-    },
-    "dynamic_limit": {
-      "description": "Max Dynamics Per Push",
-      "hint": "Maximum number of dynamics pushed per uploader per polling cycle."
-    },
-    "recent_dynamic_cache": {
-      "description": "Dedup Cache Size",
-      "hint": "Size of the recent_ids deduplication cache."
-    },
-    "render_cache_limit": {
-      "description": "Parse & Render Cache Limit",
-      "hint": "Maximum cached parse/render results shared across multiple subscribed sessions."
-    },
-    "native_push_settings": {
-      "description": "Built-in Native Parse & Push Settings",
-      "hint": "Built-in rendering and push settings for this plugin (used for reposts, live notifications, and when parser is disabled or falls back; does not affect external parser plugin settings).",
+    "push_sub_settings": {
+      "description": "Push & Subscription",
+      "hint": "Configure 3-stage push switches, long-image pagination, QQ merge-forward threshold, polling cadence, startup catch-up window, and caches.",
       "items": {
-        "rai": {
-          "description": "Native Render as Image",
-          "hint": "Render reposts, live notifications, and fallback pushes as HTML card images."
+        "push_header": {
+          "description": "Push Header Text & Link",
+          "hint": "Message 1: Send plain text notification header, original URL, and @mentions; when disabled, the original URL and @mentions automatically attach to the first sent message."
         },
-        "renderer_template": {
-          "description": "Native Renderer Template",
-          "hint": "Select card rendering style for native pushes.",
-          "labels": ["Classic", "Bili-Pink", "Simple"]
+        "push_preview_card": {
+          "description": "Push Bili-Pink PIL Preview Card",
+          "hint": "Message 2: Render a Bili-pink preview card via pure Python PIL (cover/grid, repost box, QR code)."
         },
-        "node": {
-          "description": "Native Forward Message Mode",
-          "hint": "Send native push notifications as forwarded message nodes."
+        "push_parsed_media": {
+          "description": "Push Parsed Media Payload",
+          "hint": "Message 3: Send downloaded/merged MP4 videos, paginated article/Opus long-images, original photos/LivePhotos, or live keyframes."
         },
-        "plain_push_template": {
-          "description": "Plain Text Push Template",
-          "hint": "Message template for non-image native push mode."
+        "split_long_images": {
+          "description": "Smart Long-Image Pagination",
+          "hint": "Automatically split article long-images and tall photos over 16000px at clean paragraph/gutter boundaries."
         },
-        "plain_push_forward_template": {
-          "description": "Plain Text Forward Template",
-          "hint": "Forward content template for non-image native push mode."
+        "forward_threshold": {
+          "description": "QQ Merge-Forward Threshold",
+          "hint": "Pack Message 3 media items into a QQ (aiocqhttp) forwarded node when count reaches this threshold; 0 disables merging."
+        },
+        "interval_secs": {
+          "description": "Polling Interval (seconds)",
+          "hint": "Detection interval per uploader in seconds. Default: 300s."
+        },
+        "task_gap_secs": {
+          "description": "Task Gap (seconds)",
+          "hint": "Minimum interval between consecutive uploader tasks in seconds."
+        },
+        "startup_catchup_minutes": {
+          "description": "Startup Catch-up Window (minutes)",
+          "hint": "0 = push only dynamics after startup (default); positive N = catch up last N minutes; -1 = unlimited. Live start/end are never caught up."
+        },
+        "dynamic_limit": {
+          "description": "Max Dynamics Per Push",
+          "hint": "Maximum number of dynamics pushed per uploader per polling cycle."
+        },
+        "recent_dynamic_cache": {
+          "description": "Dedup Cache Size",
+          "hint": "Length of the recent_ids deduplication cache."
+        },
+        "render_cache_limit": {
+          "description": "Multi-Session Cache Limit",
+          "hint": "Maximum cached parse/render/media entries shared across subscribed sessions."
         }
       }
     },
-    "enable_ai_summary": {
+    "bilibili_parse_settings": {
+      "description": "Parse & Download",
+      "hint": "Configure video quality, codec priority, PCDN blocking, duration/size limits, timeout, and retries.",
+      "items": {
+        "video_quality": {
+          "description": "Max Video Quality",
+          "hint": "Preferred maximum video resolution (higher resolutions require a valid Bilibili Cookie)."
+        },
+        "video_codec_list": {
+          "description": "Video Codec Priority",
+          "hint": "Preferred video codec order (AVC offers widest compatibility)."
+        },
+        "block_pcdn": {
+          "description": "Block PCDN Nodes",
+          "hint": "Filter out PCDN stream hosts in favor of main Bilibili CDN nodes."
+        },
+        "source_max_minute": {
+          "description": "Max Video Duration (minutes)",
+          "hint": "Skip video file download when duration exceeds this limit; 0 for unlimited."
+        },
+        "source_max_size": {
+          "description": "Max Media Size (MB)",
+          "hint": "Skip downloading media files exceeding this size limit."
+        },
+        "download_timeout": {
+          "description": "Download Timeout (seconds)",
+          "hint": "HTTP download timeout per file in seconds."
+        },
+        "download_retry_times": {
+          "description": "Download Retry Times",
+          "hint": "Number of retry rounds on download failure."
+        }
+      }
+    },
+    "auth_network_settings": {
+      "description": "Credentials & Network",
+      "hint": "Configure Bilibili Cookie reuse, fallback SESSDATA, and proxy settings (check on first setup).",
+      "items": {
+        "reuse_external_cookie": {
+          "description": "Reuse External Plugin Bilibili Cookie",
+          "hint": "Read-only auto-discovery of Bilibili Cookies from other installed plugins, falling back to /bili_login or sessdata."
+        },
+        "sessdata": {
+          "description": "Bilibili SESSDATA (Fallback)",
+          "hint": "Fallback Bilibili SESSDATA cookie when neither external Cookie reuse nor /bili_login is used."
+        },
+        "proxy": {
+          "description": "Proxy",
+          "hint": "Proxy URL for Bilibili API requests and media downloads. Leave blank for direct connection."
+        }
+      }
+    },
+    "ai_summary_settings": {
       "description": "AI Summary",
-      "hint": "Generate an LLM summary after each dynamic push."
-    },
-    "ai_summary_provider_id": {
-      "description": "AI Summary Model",
-      "hint": "Optional. Select an LLM provider for dynamic AI summaries; leave blank to use the current session's default chat model."
-    },
-    "ai_summary_prompt": {
-      "description": "AI Summary Prompt",
-      "hint": "Optional custom prompt template for AI summaries using {content}."
+      "hint": "Configure AstrBot LLM summaries (sent as a follow-up message and saved to conversation history).",
+      "items": {
+        "enable_ai_summary": {
+          "description": "AstrBot LLM AI Summary",
+          "hint": "Generate an LLM summary via AstrBot after dynamic pushes and persist to conversation history."
+        },
+        "ai_summary_provider_id": {
+          "description": "AI Summary Model",
+          "hint": "Optional LLM provider for dynamic AI summaries; leave blank to use the session's default chat model."
+        },
+        "ai_summary_prompt": {
+          "description": "AI Summary Prompt",
+          "hint": "Optional custom prompt template using {content}."
+        }
+      }
     }
   }
 }

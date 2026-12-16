@@ -1,110 +1,135 @@
 {
   "metadata": {
     "display_name": "BiliBili 订阅解析",
-    "short_desc": "B站 UP 主动态/直播订阅监控，联动 parser 解析发送",
-    "desc": "基于 astrbot_plugin_bilibili 的订阅轮询与过滤机制构建，视频/图文/专栏支持联动兼容解析插件解析发送，未安装时可自动降级为原生推送，转发与直播保留原生卡片推送。"
+    "short_desc": "自包含 B站 UP 主动态/直播订阅监控与解析推送插件",
+    "desc": "轻量化自包含的 Bilibili UP 主动态与直播订阅解析插件：支持三段式可独立开关推送（纯文字提示头与链接、B站粉纯 PIL 预览卡片、下载合并视频 MP4 与专栏长图智能分页），零跨插件解析依赖，仅保留只读探测复用其他插件 B站 Cookie。"
   },
   "views": {
     "subscription-manager": {
       "title": "订阅管理",
-      "description": "集中查看、筛选和维护 Bilibili UP 主订阅规则，支持解析联动与登录态检测。"
+      "description": "集中查看、筛选和维护 Bilibili UP 主订阅规则，支持最近匹配预览、三段式测试推送与 Cookie 登录态检测。"
     }
   },
   "config": {
-    "enable_parser_push": {
-      "description": "启用 parser 联动解析推送",
-      "hint": "开启后，视频/图文/专栏等订阅动态将优先交由已安装的兼容解析插件解析发送；未安装时可自动降级原生推送。"
-    },
-    "parser_push_types": {
-      "description": "交由 parser 解析的动态类型",
-      "hint": "选择哪些动态类型交给 parser 解析发送（视频、图文/文字、专栏）；转发动态与直播通知始终使用原生推送。"
-    },
-    "parser_send_header": {
-      "description": "parser 推送前附带更新提示头",
-      "hint": "开启后先发送一条含 UP 主动作提示、原链接与 @提醒 的消息，再发送 parser 的解析结果。"
-    },
-    "parser_fallback_to_native": {
-      "description": "解析失败自动降级原生推送",
-      "hint": "若 parser 插件未安装、未启用 B站解析或解析失败，自动回退到原生卡片/纯文本推送。"
-    },
-    "reuse_parser_credential": {
-      "description": "优先复用 parser 的 B站凭据",
-      "hint": "优先复用已联动解析插件的 B站登录态，未获取到时自动回退到本插件的 /bili_login 或 sessdata。"
-    },
-    "parser_plugin_name": {
-      "description": "联动解析插件名称",
-      "hint": "可选。指定要联动的兼容解析插件唯一名称；留空则自动探测已安装的兼容解析插件。"
-    },
-    "sessdata": {
-      "description": "B站 SESSDATA（兜底）",
-      "hint": "未复用 parser 凭据且未执行 /bili_login 时生效的 B站 SESSDATA Cookie。"
-    },
-    "proxy": {
-      "description": "代理地址",
-      "hint": "Bilibili 订阅 API 请求代理地址。示例: http://127.0.0.1:7890 或 socks5://127.0.0.1:1080，留空则不覆盖全局代理。"
-    },
-    "interval_secs": {
-      "description": "轮询间隔（秒）",
-      "hint": "单个 UP 主任务的检测周期（秒）。默认 300 秒（5 分钟）。"
-    },
-    "task_gap_secs": {
-      "description": "任务间隔（秒）",
-      "hint": "相邻两个 UP 主任务的最小间隔秒数，用于控制 API 请求频率。"
-    },
-    "startup_catchup_minutes": {
-      "description": "启动时离线补推回溯时长（分钟）",
-      "hint": "控制插件启动时对历史未推动态的补推策略（直播开播/下播始终不补推，仅同步状态）：0 = 仅推送启动后的新动态（默认）；正整数 N = 补推启动前最近 N 分钟内的动态，更早的仅同步水位线；-1 = 不限时间按单次推送上限全部补推。"
-    },
-    "dynamic_limit": {
-      "description": "单次推送上限",
-      "hint": "每个 UP 主每次轮询最大推送动态条数。"
-    },
-    "recent_dynamic_cache": {
-      "description": "动态去重缓存大小",
-      "hint": "用于去重的 recent_ids 缓存长度。"
-    },
-    "render_cache_limit": {
-      "description": "解析与渲染缓存上限",
-      "hint": "同一动态多会话推送时复用的最大缓存条数。"
-    },
-    "native_push_settings": {
-      "description": "插件原生解析与推送设置",
-      "hint": "本插件自身内置的渲染与推送配置（用于转发动态、直播通知，以及未启用 parser 或 parser 失败降级时；不影响外部 parser 插件自身的解析配置）。",
+    "push_sub_settings": {
+      "description": "推送与订阅",
+      "hint": "控制三段式推送开关、长图分页与合并转发阈值、轮询周期、启动离线补推窗口与缓存上限。",
       "items": {
-        "rai": {
-          "description": "原生图片渲染推送",
-          "hint": "控制转发动态、直播通知及降级推送是否以 HTML 卡片图片形式发送。"
+        "push_header": {
+          "description": "推送文字提示头与原链接",
+          "hint": "消息 1：发送 UP 主更新提示文字、原链接与 @提醒；关闭时原链接与 @ 提醒会自动顺位附着到实际发出的第一条消息。"
         },
-        "renderer_template": {
-          "description": "原生渲染模板",
-          "hint": "选择转发动态/直播通知/降级推送卡片的渲染样式。",
-          "labels": ["经典", "Bilibili 粉", "简约"]
+        "push_preview_card": {
+          "description": "推送 B站粉预览卡片图",
+          "hint": "消息 2：纯 Python PIL 渲染 B站粉风格预览卡片（封面/九宫格/转发嵌套/二维码）。"
         },
-        "node": {
-          "description": "原生转发消息模式",
-          "hint": "启用后，原生渲染消息以合并转发节点形式推送。"
+        "push_parsed_media": {
+          "description": "推送深度解析媒体本体",
+          "hint": "消息 3：发送下载合并后的 MP4 视频、专栏全文分页长图、图文原图/实况图或直播实时关键帧。"
         },
-        "plain_push_template": {
-          "description": "纯文本推送模板",
-          "hint": "非图片原生推送模式下的动态消息模板，留空使用默认格式。"
+        "split_long_images": {
+          "description": "超长图片智能分页切分",
+          "hint": "专栏长图或超长静态图超过 16000px 时自动在段落/空白边界切分发送。"
         },
-        "plain_push_forward_template": {
-          "description": "纯文本转发内容模板",
-          "hint": "非图片原生推送模式下的转发内容模板，留空使用默认格式。"
+        "forward_threshold": {
+          "description": "QQ 合并转发阈值",
+          "hint": "QQ（aiocqhttp）发送消息 3 多张图片/长图分页达到该数量时打包为合并转发；0 表示关闭。"
+        },
+        "interval_secs": {
+          "description": "轮询周期（秒）",
+          "hint": "单个 UP 主任务的检测周期（秒），默认 300 秒。"
+        },
+        "task_gap_secs": {
+          "description": "任务间隔（秒）",
+          "hint": "相邻两个 UP 主任务的最小间隔（秒）。"
+        },
+        "startup_catchup_minutes": {
+          "description": "启动时离线补推回溯时长（分钟）",
+          "hint": "0 = 仅推送启动后新动态（默认）；正数 N = 回溯最近 N 分钟动态；-1 = 不限时间。直播开播/下播永不补推。"
+        },
+        "dynamic_limit": {
+          "description": "单次推送上限",
+          "hint": "每个 UP 主单次轮询最大推送动态条数。"
+        },
+        "recent_dynamic_cache": {
+          "description": "动态去重缓存大小",
+          "hint": "用于去重的 recent_ids 缓存长度。"
+        },
+        "render_cache_limit": {
+          "description": "多会话解析与渲染缓存上限",
+          "hint": "同一动态多会话推送时复用的最大缓存条数。"
         }
       }
     },
-    "enable_ai_summary": {
+    "bilibili_parse_settings": {
+      "description": "解析与下载",
+      "hint": "控制内置 B站视频与媒体下载的画质、编码优先级、PCDN 过滤、时长/体积上限与重试超时。",
+      "items": {
+        "video_quality": {
+          "description": "视频最高画质",
+          "hint": "优先下载的最高视频清晰度（高画质需有效 B站 Cookie）。"
+        },
+        "video_codec_list": {
+          "description": "视频编码优先级",
+          "hint": "按优先级依次匹配视频编码（AVC 兼容性最好）。"
+        },
+        "block_pcdn": {
+          "description": "屏蔽 PCDN 节点",
+          "hint": "过滤 PCDN 下载源，优先使用 B站主 CDN。"
+        },
+        "source_max_minute": {
+          "description": "视频最大时长限制（分钟）",
+          "hint": "超过该时长跳过视频文件下载；0 为不限制。"
+        },
+        "source_max_size": {
+          "description": "媒体最大体积限制（MB）",
+          "hint": "单文件或音视频合计超过该大小时跳过下载。"
+        },
+        "download_timeout": {
+          "description": "下载超时时间（秒）",
+          "hint": "单个媒体文件 HTTP 下载超时上限。"
+        },
+        "download_retry_times": {
+          "description": "下载失败重试次数",
+          "hint": "媒体下载失败后的重试轮数。"
+        }
+      }
+    },
+    "auth_network_settings": {
+      "description": "凭据与网络",
+      "hint": "配置 B站 Cookie 复用策略、兜底 SESSDATA 与请求/下载代理地址（首次使用建议检查）。",
+      "items": {
+        "reuse_external_cookie": {
+          "description": "优先复用其他插件的 B站 Cookie",
+          "hint": "只读探测其他已安装插件的 B站 Cookie；未获取到时回退到本插件 /bili_login 或 sessdata。"
+        },
+        "sessdata": {
+          "description": "B站 SESSDATA（兜底）",
+          "hint": "未复用外部 Cookie 且未执行 /bili_login 时生效的 B站 SESSDATA。"
+        },
+        "proxy": {
+          "description": "代理地址",
+          "hint": "Bilibili API 与媒体下载代理地址，留空则直连。"
+        }
+      }
+    },
+    "ai_summary_settings": {
       "description": "AI 摘要",
-      "hint": "启用后在动态推送后额外调用 AI（LLM）生成内容摘要。"
-    },
-    "ai_summary_provider_id": {
-      "description": "AI 摘要模型",
-      "hint": "可选。下拉选择用于生成动态 AI 摘要的模型提供商；留空时使用当前会话默认聊天模型。"
-    },
-    "ai_summary_prompt": {
-      "description": "AI 摘要提示词",
-      "hint": "可选。自定义 AI 摘要的提示词模板，可使用 {content} 占位符。"
+      "hint": "配置 AstrBot LLM 动态摘要（独立消息并写入会话历史）。",
+      "items": {
+        "enable_ai_summary": {
+          "description": "AstrBot LLM AI 摘要",
+          "hint": "在动态推送后额外调用 AstrBot 大模型生成内容摘要并写入会话历史。"
+        },
+        "ai_summary_provider_id": {
+          "description": "AI 摘要模型",
+          "hint": "可选，下拉选择用于动态 AI 摘要的模型提供商；留空使用当前会话默认聊天模型。"
+        },
+        "ai_summary_prompt": {
+          "description": "AI 摘要提示词",
+          "hint": "可选，自定义 AI 摘要提示词模板（支持 {content} 占位符）。"
+        }
+      }
     }
   }
 }

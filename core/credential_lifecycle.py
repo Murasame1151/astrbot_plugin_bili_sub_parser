@@ -69,7 +69,14 @@ class CredentialLifecycle:
                     "credential_missing",
                 )
 
-            if not self._is_refreshable(credential):
+            old_credential = client.get_credential_dict()
+            if not old_credential:
+                return CredentialRefreshResult(
+                    CredentialRefreshStatus.RELOGIN_REQUIRED,
+                    "credential_serialization_failed",
+                )
+
+            if not self._has_refresh_fields(old_credential):
                 return CredentialRefreshResult(
                     CredentialRefreshStatus.RELOGIN_REQUIRED,
                     "refresh_fields_missing",
@@ -87,17 +94,10 @@ class CredentialLifecycle:
             if not refresh_required:
                 return CredentialRefreshResult(CredentialRefreshStatus.NOT_REQUIRED)
 
-            old_credential = client.get_credential_dict()
-            if not old_credential:
-                return CredentialRefreshResult(
-                    CredentialRefreshStatus.RELOGIN_REQUIRED,
-                    "credential_serialization_failed",
-                )
-
             try:
                 await credential.refresh()
                 refreshed_credential = client.get_credential_dict()
-                if not refreshed_credential or not self._is_refreshable_dict(
+                if not refreshed_credential or not self._has_refresh_fields(
                     refreshed_credential
                 ):
                     raise ValueError("refreshed_credential_incomplete")
@@ -116,14 +116,7 @@ class CredentialLifecycle:
             return CredentialRefreshResult(CredentialRefreshStatus.REFRESHED)
 
     @staticmethod
-    def _is_refreshable(credential: Any) -> bool:
-        return all(
-            str(getattr(credential, field, "") or "")
-            for field in ("sessdata", "bili_jct", "dedeuserid", "ac_time_value")
-        )
-
-    @staticmethod
-    def _is_refreshable_dict(credential: Dict[str, Any]) -> bool:
+    def _has_refresh_fields(credential: Dict[str, Any]) -> bool:
         return all(
             str(credential.get(field) or "")
             for field in ("sessdata", "bili_jct", "dedeuserid", "ac_time_value")

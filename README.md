@@ -12,57 +12,42 @@
 
 </div>
 
-为 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 打造的 Bilibili UP 主动态与直播订阅解析推送插件：基于 [astrbot_plugin_bilibili](https://github.com/Soulter/astrbot_plugin_bilibili) 的订阅监控体系构建，支持在触发视频 / 图文 / 专栏更新后自动联动已安装的兼容解析插件完成高质量媒体解析与发送（推荐搭配 [astrbot_plugin_parser](https://github.com/Zhalstar/astrbot_plugin_parser)）；未安装解析插件时也可独立运行并使用内置原生卡片推送，转发动态与直播通知始终保留原生渲染。
+为 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 打造的**自包含** Bilibili UP 主动态与直播订阅解析插件：集合 UP 主动态/直播轮询监控、B站媒体解析下载（视频 MP4 / 专栏长图 / 图文原图与实况图）与纯 Python PIL **B站粉风格**预览卡片渲染于一体，**无需联动任何外部解析插件**（可选只读探测并复用其他插件的 B站 Cookie）。
 
 ---
 
 ## 核心特性
 
-- **完整订阅监控体系并增强筛选**
-  - UID 级任务池去重轮询、类型过滤（`video` / `draw` / `article` / `forward` / `lottery` / `live` / `live_end` / `forward_lottery`）
-  - **白名单（仅推送匹配）+ 黑名单（过滤排除）双正则筛选**，覆盖 **视频 / 图文 / 专栏 / 转发** 的标题与正文，支持 `title:`（仅匹配标题）与 `body:`（仅匹配正文）作用域前缀
-  - 群聊 `@全体成员`（带群管理员权限与剩余次数校验）、`live_atall`、`@特定订阅者`（`at_sub` / `unat_sub`）
-  - **启动离线补推回溯保护**（`startup_catchup_minutes`，默认 `0`）：`0` 表示仅推送插件启动后发布的新动态；正数 `N` 表示允许补推启动前最近 `N` 分钟内的漏推动态，更早的历史仅同步水位线；`-1` 表示不限发布时间按 `dynamic_limit` 补推（启动阶段不补推直播开播与下播通知，仅同步状态）
-  - 动态推送后可选 AI 摘要（`enable_ai_summary` / `ai_summary_provider_id`）
-  - AstrBot Dashboard 侧边栏 **Web 订阅管理页面**（可视化增删改查订阅、UP 主资料查询、查看各 UP 主最近一条符合条件的消息与发布时间、一键测试推送、自定义原生卡片头像）
-- **可选联动兼容解析插件推送**
-  - 订阅触发 **视频 (`DYNAMIC_TYPE_AV`)、图文/文字 (`DYNAMIC_TYPE_DRAW` / `DYNAMIC_TYPE_WORD`)、专栏 (`DYNAMIC_TYPE_ARTICLE`)** 后，自动探测并调用已安装的兼容解析插件执行解析与发送，直接共享其视频画质、编码、PCDN 过滤、转发阈值、长图分页等配置
-  - 同一动态多会话订阅自动复用短期解析缓存，并处理音视频转码后的文件路径同步，避免重复下载
-  - **无强依赖**：未安装兼容解析插件、未启用 B站解析或解析失败时，自动降级为内置原生卡片 / 纯文本推送，不漏推
-- **转发与直播保留原生渲染**
-  - **转发动态 (`DYNAMIC_TYPE_FORWARD`)** 与 **直播开播 / 下播（含直播时长统计）** 保留原有 HTML 卡片渲染 / 纯文本模板 / 合并转发节点推送逻辑
-- **B站登录凭据优先复用**
-  - 开启 `reuse_parser_credential`（默认开启）时，自动复用已联动解析插件的 B站登录态
-  - 同时保留独立的 `/bili_login` 私聊扫码登录（含自动刷新维护）与 `sessdata` 配置作为兜底
-- **零冲突设计**
-  - 已剔除聊天 BV 号 / 小程序自动解析以及 Bangumi / 热门视频 LLM 工具，与各类链接解析插件共存不会重复解析
+### 1. 三段式可独立开关推送（互不阻塞）
+每次订阅命中更新时，按顺序最多发送 3 条消息，可在配置中分别自由开关（默认全开）：
+
+- **消息 1（`push_header`）**：纯文字更新提示头 + 原链接 + `@` 提醒（如 `📣 UP 主 「xxx」 发布了新专栏动态:\nhttps://www.bilibili.com/...`、直播开播/下播与时长播报）；关闭此项时原链接与 `@` 提醒会自动顺位附着到实际发出的第一条消息。
+- **消息 2（`push_preview_card`）**：**B站粉风格纯 Python PIL 预览卡片图**：包含 UP 主头像/挂件、UID 胶囊、类型与时间徽章、右上角粉色二维码、高清封面（视频叠加播放图标与时长、封面下方展示简介）/ 1~9 宫格预览、转发嵌套灰框。
+- **消息 3（`push_parsed_media`）**：**深度解析出的媒体本体**：
+  - **视频**：DASH 音视频并发下载 + `ffmpeg` 无损合并（无 `ffmpeg` 或 DASH 失败自动降级 HTML5 MP4）+ 音频按需转 AAC-LC 兼容 QQ，支持画质、编码优先级、屏蔽 PCDN 与时长/体积限制；
+  - **专栏 / Opus 长文**：按段落顺序提取完整正文与插图，渲染为全文长图并使用webp压缩、按 `split_long_images` 智能分页（超过 `16000px` 在段落/图片边界自动切图）；
+  - **图文与实况图**：发送原图或 LivePhoto 视频片段（失败回退静态图），QQ（`aiocqhttp`）多图达到 `forward_threshold` 自动合并转发；
+  - **转发与直播**：转发动态同步解析原动态媒体本体；直播开播附带与封面不同的实时关键帧，直播下播自动跳过消息 3。
+
+### 2. 完整订阅监控、LLM AI 摘要与 Cookie 复用
+- **UID 级去重轮询与强力筛选**：8 种类型过滤（`video` / `draw` / `article` / `forward` / `lottery` / `live` / `live_end` / `forward_lottery`）+ 白名单/黑名单双正则（支持 `title:` / `body:` 作用域前缀）。
+- **启动离线补推回溯保护**（`startup_catchup_minutes`，默认 `0`）：`0` 仅推启动后新动态；正数 `N` 回溯最近 `N` 分钟动态；`-1` 不限时间（直播开播/下播启动阶段始终仅同步状态、永不补推）。
+- **AstrBot LLM AI 摘要**：支持 `enable_ai_summary` / `ai_summary_provider_id` / `ai_summary_prompt`，支持多模态图片理解、模型下拉选择与写入会话历史。
+- **只读 Cookie 复用**：开启 `reuse_external_cookie`（默认开启）可自动读取其他已安装插件的 B站 Cookie；未获取到时依次回退至本插件 `/bili_login` 扫码凭据（含每日自动刷新维护）与 `sessdata` 配置。
+- **Web 订阅管理页面**：Dashboard 侧边栏直接按会话可视化管理订阅、查询 UP 主资料、查看最近一条符合条件的消息与发布时间、一键触发三段式测试推送、实时诊断 B站 Cookie 登录态。
 
 ---
 
-## 安装与推荐搭配
+## 安装与环境要求
 
-### 运行要求
-
-1. AstrBot 版本 `>= 4.29.0`（支持新版插件视图 `views/` 与 `AstrBotPluginView` 管理页面）。
-2. 若此前安装过原版 `astrbot_plugin_bilibili`，建议先停用或卸载，以免订阅指令（`/bili_sub_list`、`/bili_sub_del` 等）重名冲突。
-
-### 推荐搭配（可选）
-
-- 推荐同时安装并启用 **[astrbot_plugin_parser](https://github.com/Zhalstar/astrbot_plugin_parser)**（或同接口的衍生分支/兼容解析插件），并在其配置中启用 **B站解析器 (`bilibili`)**，即可获得更强的视频/图文/专栏长图解析能力。
-- 本插件默认留空 `parser_plugin_name`，会自动探测已激活的兼容解析插件；若安装了多个解析插件，也可在配置中手动填写目标插件名称。
-- **如不安装任何解析插件**，本插件依然可以正常工作，会自动使用内置的原生 HTML 卡片 / 纯文本推送。
-
-> **兼容解析插件接口说明**：自动兼容新版 `service` 架构（如 `astrbot_plugin_parser v2.2+`，提供 `service.parse_url(url)` 与 `sender.send_parse_result(event, parse_res)`）及旧版架构（如 `v1.x`，提供 `parse_url(url)`、`parser_map`、`key_pattern_list` 与 `sender.send_parse_result`），完整保留解析插件原生的卡片渲染、专栏长图分页、音视频转码与 QQ 合并转发阈值体验。
-
-### 安装方式
-
-- **方式一：AstrBot 指令安装**
-  ```text
-  /plugin i https://github.com/Murasame1151/astrbot_plugin_bili_sub_parser
-  ```
-- **方式二：手动上传**
-  1. 从本仓库下载源码压缩包（或点击 Releases 下载插件包）。
-  2. 在 AstrBot Dashboard 的「插件管理 → 上传插件」中导入并重启/重载插件。
+1. **AstrBot 版本** `>= 4.29.0`。
+2. **可选系统工具 `ffmpeg` / `ffprobe`**：安装后支持 B站 DASH 高画质音视频合并、AAC-LC 音频转码与实况图 `.mov` 转 MP4；未安装时视频下载将自动降级尝试 HTML5 MP4。
+3. **安装方式**：
+   ```text
+   /plugin i https://github.com/Murasame1151/astrbot_plugin_bili_sub_parser
+   ```
+   或下载源码压缩包在 AstrBot Dashboard「插件管理 → 上传插件」中导入。
+4. 若从 v1.x 升级：原有 `bili_sub.json` 订阅数据 100% 向下兼容，启动时会自动迁移 `reuse_parser_credential` 等旧配置键并清理废弃项。
 
 ---
 
@@ -72,70 +57,37 @@
 | --- | --- | --- | --- |
 | `/bili_sub_list` | `/订阅列表` | 所有人 | 查看当前会话订阅列表 |
 | `/bili_sub_del <UID>` | `/订阅删除` | 所有人 | 删除当前会话对指定 UP 主的订阅 |
-| `/bili_sub_test <UID>` | `/订阅测试` | 所有人 | 拉取指定 UP 主最新动态并测试联动解析推送（不保存订阅） |
+| `/bili_sub_test <UID>` | `/订阅测试` | 所有人 | 拉取指定 UP 主最新符合条件动态并执行三段式测试推送（不保存订阅） |
 | `/bili_global_sub <UMO> <UID> [参数]` | `/全局订阅` | 管理员 | 为指定会话（UMO）添加订阅 |
 | `/bili_global_del <UMO>` | `/全局删除` | 管理员 | 清空指定会话的全部订阅 |
 | `/bili_global_list` | `/全局列表` | 管理员 | 查看所有会话订阅 |
-| `/bili_login` | — | 管理员 | 私聊扫码登录 B站（独立凭据 / 兜底） |
+| `/bili_login` | — | 管理员 | 私聊扫码登录 B站（本插件独立凭据 / 兜底） |
 | `/bili_logout` | — | 管理员 | 登出本插件独立保存的 B站凭据 |
-| `/bili_card_style [样式名]` | `/卡片样式` | 管理员 | 切换原生卡片样式（`template_1` / `template_2` / `simple`） |
 
-### 订阅参数说明
-
-- **类型过滤（排除指定类型）**：`video`、`draw`、`article`、`forward`、`lottery`、`live`、`live_end`、`forward_lottery`
-- **群聊提醒选项**：`at_all`、`live_atall`、`at_sub`、`unat_sub`（下播通知不会触发 `@`）
-- **白名单正则（仅推送匹配）**：命令行以 `+` 开头（或在 Web 管理页的「仅推送匹配正则（白名单）」输入框填写）
-- **黑名单正则（匹配即过滤）**：命令行直接填写非关键字正则（或在 Web 管理页的「过滤排除正则（黑名单）」输入框填写）
-
----
-
-## 定向筛选示例（白名单正则）
-
-支持在 **Web 订阅管理页面** 或指令中通过作用域前缀精确筛选：
-
-- `title:周报`：仅匹配动态 / 专栏 / 视频的**标题**
-- `body:关键词`：仅匹配**正文**
-- `关键词`（无前缀）：标题或正文任意命中即可
-
-**示例：只订阅某 UP 主标题含 `周报` 的专栏**
-
-- **管理员全局命令行**：
-  ```text
-  /bili_global_sub <UMO> <UID> video draw forward live +title:周报
-  ```
-- **Web 订阅管理页**（推荐）：勾选「过滤视频 / 过滤图文 / 过滤转发 / 过滤直播」，在「仅推送匹配正则（白名单）」中填写 `title:周报`，保存后可直接在表格中查看该 UP 主最近一条符合条件的消息与发布时间，并点击行末「测试」按钮触发测试推送。
-  - 若该 UP 主部分周报以带标题图文动态（`draw`）形式发布，可取消勾选「过滤图文」，仅靠 `title:周报` 即可同时覆盖专栏与带标题图文，并自动忽略无标题动态。
+### 订阅参数与定向筛选
+- **类型过滤**：`video`、`draw`、`article`、`forward`、`lottery`、`live`、`live_end`、`forward_lottery`
+- **群聊提醒**：`at_all`、`live_atall`（命令行），以及 WebUI 中的 `@指定订阅者`（下播不触发 `@`）
+- **白/黑名单正则**：支持 `title:`（仅标题）、`body:`（仅正文）或无前缀（标题+正文）；命令行白名单以 `+` 开头（如 `+title:周报`）。
 
 ---
 
 ## 主要配置项
 
-可在 AstrBot Dashboard 插件配置中调整以下常用参数：
+插件配置按 4 大折叠分组归类，旧版顶层配置启动时会自动平滑迁移：
 
-| 配置项 | 默认值 | 说明 |
+| 分组 | 包含配置项 | 说明 |
 | --- | --- | --- |
-| `enable_parser_push` | `true` | 是否开启兼容解析插件联动推送（未安装时可自动降级原生推送） |
-| `parser_plugin_name` | `""` | 可选，指定兼容解析插件名；留空则自动探测 |
-| `parser_push_types` | `["video", "draw", "article"]` | 交由解析插件推送的动态类型 |
-| `parser_send_header` | `true` | 解析推送前是否附带更新提示头、原链接与 `@` 提醒 |
-| `parser_fallback_to_native` | `true` | 未安装解析插件或解析失败时自动降级为原生推送 |
-| `reuse_parser_credential` | `true` | 优先复用已联动解析插件的 B站登录凭据 |
-| `startup_catchup_minutes` | `0` | 启动时离线补推回溯时长（分钟，仅作用于动态；不补推开播/下播）：`0` 仅推启动后新动态，正数 `N` 回溯 `N` 分钟，`-1` 不限时间 |
-| `interval_secs` / `task_gap_secs` | `300` / `20` | 单 UP 主轮询周期（秒）与相邻任务最小间隔（秒） |
-| `native_push_settings` | 折叠分组 | 插件自身原生渲染与推送设置（含 `rai`、`renderer_template`、`node` 及纯文本推送模板，用于转发/直播/降级） |
-| `enable_ai_summary` / `ai_summary_provider_id` | `false` / `""` | 动态推送后是否调用 AI 生成摘要及可选摘要模型（留空使用当前会话默认模型） |
+| **推送与订阅** (`push_sub_settings`) | `push_header`、`push_preview_card`、`push_parsed_media`、`split_long_images`、`forward_threshold`、`interval_secs`、`task_gap_secs`、`startup_catchup_minutes`、`dynamic_limit`、`recent_dynamic_cache`、`render_cache_limit` | 三段式推送开关、16000px 长图智能分页、QQ 合并转发阈值（默认 `4`）、轮询周期（`300s`/`20s`）、启动离线补推回溯时长与多会话缓存上限 |
+| **解析与下载** (`bilibili_parse_settings`) | `video_quality`、`video_codec_list`、`block_pcdn`、`source_max_minute`、`source_max_size`、`download_timeout`、`download_retry_times` | 视频最高画质（`720P`）、编码优先级（`AVC/HEV/AV1`）、屏蔽 PCDN、时长/体积上限（`10` 分钟 / `100` MB）、超时与重试 |
+| **凭据与网络** (`auth_network_settings`) | `reuse_external_cookie`、`sessdata`、`proxy` | 只读复用其他插件 B站 Cookie（默认开启）、兜底 `sessdata` 与请求/下载代理地址 |
+| **AI 摘要** (`ai_summary_settings`) | `enable_ai_summary`、`ai_summary_provider_id`、`ai_summary_prompt` | AstrBot LLM AI 摘要（支持模型下拉选择与自定义提示词） |
 
 ---
 
-## 开源协议与致谢
+## 开源协议与上游致谢
 
-本项目采用 **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** 开源协议发布。
+本项目采用 **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** 开源协议发布。完整修改与归属说明见 [NOTICE](NOTICE)。
 
-### 上游代码复用与修改声明（AGPL-3.0 第 5 条）
-
-- 本项目为基于 **[Soulter/astrbot_plugin_bilibili](https://github.com/Soulter/astrbot_plugin_bilibili)**（原作者：`Flartiny & Soulter` 及社区贡献者，协议：`AGPL-3.0`）的衍生作品，复用了其 UP 主订阅轮询框架、数据管理、B站扫码登录、HTML 卡片模板（含 `@ocetars` 设计的 `template_simple.html`）及 Web 订阅管理页面代码。
-- 本项目进行的修改与二次开发，包括：仅保留订阅的核心功能，重命名插件命名空间并移除冲突功能、新增兼容解析插件运行时自动探测联动与多会话缓存、凭据复用、白名单与字段作用域正则筛选、启动时间戳增量推送保护等。完整修改说明详见 [NOTICE](NOTICE)。
-
-### 推荐联动与致谢
-
-- 感谢 **[Zhalstar/astrbot_plugin_parser](https://github.com/Zhalstar/astrbot_plugin_parser)**（作者：`饰乐`，协议：`AGPL-3.0`）提供强大的 B站媒体解析与发送能力，非常推荐与本插件搭配使用。本仓库不包含任何外部解析插件的源码，仅在运行时通过 AstrBot 插件机制可选动态联动。
+本项目融合并二次开发了以下两个 AGPL-3.0 开源项目的核心能力：
+- **[Soulter/astrbot_plugin_bilibili](https://github.com/Soulter/astrbot_plugin_bilibili)**（作者：`Flartiny & Soulter` 等）：提供 UP 主动态/直播轮询框架、订阅数据管理、扫码登录与凭据维护、B站粉视觉风格灵感及 Web 订阅管理页面基础。
+- **[Zhalstar/astrbot_plugin_parser](https://github.com/Zhalstar/astrbot_plugin_parser)**（作者：`饰乐` 等）：提供自包含 B站解析器与 `msgspec` 数据模型、`aiohttp` 下载器与 DASH/ffmpeg 合并转码方案、长图智能分页算法及字体/播放按钮资源。

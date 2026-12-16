@@ -13,43 +13,48 @@ or visit <https://www.gnu.org/licenses/agpl-3.0.html>.
 Upstream Attribution & Modification Notice (AGPL-3.0 Section 5)
 ================================================================================
 
-This project is a derivative work incorporating and modifying code, templates,
-and Web UI assets from:
+This project is a derivative work incorporating and adapting code, schemas,
+rendering utilities, font/icon resources, and Web UI assets from the following
+two AGPL-3.0 upstream projects:
 
-  Project : astrbot_plugin_bilibili
-  URL     : https://github.com/Soulter/astrbot_plugin_bilibili
-  Authors : Flartiny & Soulter and contributors
-  License : GNU Affero General Public License v3.0 (AGPL-3.0)
+1. astrbot_plugin_bilibili
+   URL     : https://github.com/Soulter/astrbot_plugin_bilibili
+   Authors : Flartiny & Soulter and contributors
+   License : GNU Affero General Public License v3.0 (AGPL-3.0)
+   Reused  : UP dynamic & live subscription polling framework, subscription
+             data management (`bili_sub.json`), QR login flow & credential
+             lifecycle maintenance, filtering rules, Bili-pink visual theme
+             design inspiration (`template_2`), and the Web Subscription
+             Manager UI (`views/subscription-manager/`).
+
+2. astrbot_plugin_parser
+   URL     : https://github.com/Zhalstar/astrbot_plugin_parser
+   Authors : 饰乐 (Zhalstar) and contributors
+   License : GNU Affero General Public License v3.0 (AGPL-3.0)
+   Reused  : Self-contained Bilibili parser & msgspec schemas (video, dynamic,
+             Opus/article, live room),
+             aiohttp streaming downloader & DASH + ffmpeg merge / HTML5 MP4
+             fallback / AAC-LC audio transcode utilities, smart long-image
+             pagination (`save_pages` / `prepare_image`), LivePhoto clip helper,
+             Windows `curl_cffi` -> `aiohttp` client fix, and bundled visual
+             assets (`resources/HYSongYunLangHeiW-1.ttf`,
+             `resources/media_button.png`).
 
 In accordance with Section 5(a) of the GNU AGPL-3.0, this notice states that
-the upstream files were modified by Murasame1151 in 2026. Major modifications
-include:
+the upstream files were substantially modified and consolidated by Murasame1151
+in 2026. Major modifications in v2.0.0 include:
 
-  1. Re-packaged under the plugin identifier `astrbot_plugin_bili_sub_parser`,
-     removing chat BV/miniapp link auto-parsing and Bangumi/hot-video LLM tools
-     to avoid conflicts with standalone link parsers.
-  2. Added `services/parser_bridge.py` and dynamic routing in
-     `services/listener.py` to optionally delegate video, draw/word, and article
-     subscription updates to an installed compatible parser plugin (such as
-     `astrbot_plugin_parser`), with auto-discovery, multi-session parse caching,
-     and automatic fallback to native push.
-  3. Added optional reuse of a linked parser plugin's Bilibili login
-     credentials, retaining local `/bili_login` QR login and `sessdata` as
-     fallbacks.
-  4. Added whitelist regex filtering (`include_regex`) and `title:` / `body:`
-     field-scoped matching across video, draw/word, article, and forward
-     dynamics in both commands and the Web Subscription Manager page.
-  5. Added `only_push_after_startup` protection to avoid retroactively pushing
-     historical dynamics and already-live streams published before plugin
-     startup.
-
-Additional Retained Attributions:
-  - `assets/template_simple.html`: Card template originally designed by @ocetars
-    (inherited from `Soulter/astrbot_plugin_bilibili`).
-
-Optional Companion Runtime Integration (Not Bundled):
-  - This plugin can optionally discover and invoke compatible parser plugins at
-    runtime via AstrBot's plugin manager — for example `astrbot_plugin_parser`
-    (<https://github.com/Zhalstar/astrbot_plugin_parser>, by 饰乐, AGPL-3.0).
-    No source code from any external parser plugin is copied into this
-    repository.
+  1. Consolidated both upstreams into a lightweight, self-contained Bilibili
+     subscription + parsing + downloading + pure-PIL rendering plugin under
+     `astrbot_plugin_bili_sub_parser`, removing all cross-plugin parser
+     delegation and external browser HTML rendering (`jinja2` / `html_render`).
+  2. Implemented an independently configurable 3-stage push pipeline
+     (`push_header`, `push_preview_card`, `push_parsed_media`) with a Bili-pink
+     PIL preview card renderer and paginated article/Opus long-image renderer.
+  3. Removed non-subscription parser features (other platforms, video search,
+     comments, favorites, bangumi, short-link routing, recall/arbitration) and
+     replaced `curl_cffi` QR login with pure `aiohttp`.
+  4. Added read-only Bilibili Cookie discovery across installed plugins
+     (`core/cookie_discovery.py`), whitelist/blacklist scoped regex filtering
+     (`title:` / `body:`), `startup_catchup_minutes`, and WebUI latest-matched
+     preview + one-click test push.

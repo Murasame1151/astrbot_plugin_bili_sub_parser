@@ -10,6 +10,10 @@ build/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
 
 # Virtual environments
 .venv/
@@ -21,14 +25,25 @@ env/
 .idea/
 *.swp
 *.swo
+*~
+*.tmp
+*.bak
 
 # OS generated files
 .DS_Store
 Thumbs.db
 desktop.ini
 
+# Secrets & local runtime data
+.env
+.env.*
+cookies/
+data/
+temp/
+*.part
+bili_sub_login_qrcode.png
+astrbot_plugin_bili_sub_parser.json
+
 # Packaging & local artifacts
 *.zip
 *.log
-tests/
-data/

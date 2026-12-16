@@ -6,11 +6,11 @@ from typing import Callable, List, Optional
 
 from astrbot.api import logger
 
-from ..bili_client import BiliClient
+from ..bilibili.client import BiliClient
 from ..core.data_manager import DataManager
-from ..core.models import DynamicParseResult, LastMatchedMessage, SubscriptionRecord
+from ..core.models import DynamicCandidate, LastMatchedMessage, SubscriptionRecord
 
-ParseDynamicsFn = Callable[[dict, SubscriptionRecord], List[DynamicParseResult]]
+ParseDynamicsFn = Callable[[dict, SubscriptionRecord], List[DynamicCandidate]]
 ExtractLastMatchedFn = Callable[[dict, SubscriptionRecord], Optional[LastMatchedMessage]]
 
 
@@ -67,11 +67,9 @@ class SubscriptionService:
                 sub_user, uid, matched, only_if_newer=False
             )
         result_list = self.parse_dynamics(dyn, record)
-        for result in reversed(result_list):
-            if result.dyn_id:
-                await self.data_manager.update_last_dynamic_id(
-                    sub_user, uid, result.dyn_id
-                )
+        dyn_ids = [result.dyn_id for result in reversed(result_list) if result.dyn_id]
+        if dyn_ids:
+            await self.data_manager.record_dynamics(sub_user, uid, dyn_ids)
         return True
 
     async def _refresh_last_matched(

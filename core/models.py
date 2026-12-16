@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from asyncio import Lock
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Literal, Optional, Union
 
 
 def _to_bool(value: Any) -> bool:
@@ -31,136 +34,163 @@ def _to_str_list(value: Any) -> List[str]:
     return [str(item) for item in value if str(item)]
 
 
+# ==================== Exceptions ====================
+
+
+class BiliParseError(Exception):
+    """Bilibili 解析基础异常。"""
+
+
+class DownloadError(BiliParseError):
+    """媒体下载失败异常。"""
+
+
+class DownloadLimitError(DownloadError):
+    """媒体触发体积或时长限制。"""
+
+
+class SizeLimitError(DownloadLimitError):
+    """媒体体积超过配置上限。"""
+
+
+class DurationLimitError(DownloadLimitError):
+    """视频时长超过配置上限。"""
+
+
+class ZeroSizeError(DownloadError):
+    """下载到空文件。"""
+
+
+# ==================== Deferred Media & Parse Models ====================
+
+
+class MediaSource:
+    """保存媒体直链，并按需懒加载到本地临时文件（并发复用同一次下载）。"""
+
+    __slots__ = ("_load", "_lock", "_path", "_url")
+
+    def __init__(
+        self,
+        load: Callable[[], Awaitable[Path]] | None = None,
+        *,
+        url: str = "",
+        path: Path | None = None,
+    ) -> None:
+        if path is None and load is None:
+            raise ValueError("MediaSource 需要提供 path 或 load")
+        self._url = url
+        self._load = load
+        self._lock = Lock()
+        self._path = path
+
+    @staticmethod
+    def from_url(url: str, load: Callable[[], Awaitable[Path]]) -> "MediaSource":
+        return MediaSource(load, url=url)
+
+    @property
+    def url(self) -> str:
+        return self._url
+
+    @url.setter
+    def url(self, value: str) -> None:
+        self._url = value
+
+    @property
+    def path(self) -> Optional[Path]:
+        return self._path
+
+    @path.setter
+    def path(self, value: Optional[Path]) -> None:
+        self._path = value
+
+    async def get_path(self) -> Path:
+        async with self._lock:
+            if self._path is not None and self._path.exists():
+                return self._path
+            if self._load is None:
+                return self._path  # type: ignore[return-value]
+            self._path = await self._load()
+            return self._path
+
+    def __repr__(self) -> str:
+        if self._path is not None:
+            return f"MediaSource(path={self._path.name})"
+        return f"MediaSource(url={self._url[:60]})"
+
+
 @dataclass
-class ForwardPayload:
-    name: str = ""
-    avatar: str = ""
-    pendant: str = ""
-    text: str = ""
-    image_urls: List[str] = field(default_factory=list)
-    qrcode: str = ""
-    url: str = ""
-    title: str = ""
-    type: str = ""
-    summary: str = ""
+class Author:
+    name: str
     uid: str = ""
-    banner: str = ""
-
-    @classmethod
-    def from_dict(cls, raw: Optional[Dict[str, Any]]) -> "ForwardPayload":
-        if not isinstance(raw, dict):
-            return cls()
-        return cls(
-            name=str(raw.get("name", "") or ""),
-            avatar=str(raw.get("avatar", "") or ""),
-            pendant=str(raw.get("pendant", "") or ""),
-            text=str(raw.get("text", "") or ""),
-            image_urls=_to_str_list(raw.get("image_urls")),
-            qrcode=str(raw.get("qrcode", "") or ""),
-            url=str(raw.get("url", "") or ""),
-            title=str(raw.get("title", "") or ""),
-            type=str(raw.get("type", "") or ""),
-            summary=str(raw.get("summary", "") or ""),
-            uid=str(raw.get("uid", "") or ""),
-            banner=str(raw.get("banner", "") or ""),
-        )
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "name": self.name,
-            "avatar": self.avatar,
-            "pendant": self.pendant,
-            "text": self.text,
-            "image_urls": list(self.image_urls),
-            "qrcode": self.qrcode,
-            "url": self.url,
-            "title": self.title,
-            "type": self.type,
-            "summary": self.summary,
-            "uid": self.uid,
-            "banner": self.banner,
-        }
+    avatar: Optional[MediaSource] = None
+    pendant: Optional[MediaSource] = None
 
 
 @dataclass
-class RenderPayload:
-    name: str = ""
-    avatar: str = ""
-    pendant: str = ""
+class ImageContent:
+    source: MediaSource
+
+
+@dataclass
+class VideoContent:
+    source: MediaSource
+
+
+@dataclass
+class LivePhotoContent:
+    source: MediaSource
+    preview: Optional[ImageContent] = None
+
+
+@dataclass
+class TextContent:
+    text: str
+
+
+@dataclass
+class GraphicsContent:
+    """专栏/长图文中按段落顺序排列的插图与前置正文。"""
+
+    source: MediaSource
     text: str = ""
-    image_urls: List[str] = field(default_factory=list)
-    qrcode: str = ""
+
+
+MediaItem = Union[ImageContent, VideoContent, LivePhotoContent, GraphicsContent, TextContent]
+
+ContentKind = Literal["video", "draw", "article", "forward", "live_start", "live_end"]
+
+
+@dataclass
+class ParseResult:
+    """统一的自包含 B站解析结果，供三段式推送与预览卡片/长图渲染复用。"""
+
+    kind: ContentKind
     url: str = ""
+    dyn_id: str = ""
     title: str = ""
-    type: str = ""
+    text: str = ""
     summary: str = ""
-    uid: str = ""
-    banner: str = ""
-    forward: Optional[ForwardPayload] = None
+    timestamp: int = 0
+    author: Optional[Author] = None
+    badge_text: str = ""
+    live_duration_text: str = ""
+    area_text: str = ""
+    cover: Optional[MediaSource] = None
+    # 预览图片（视频封面 / 图文原图 / 专栏封面 / 直播封面）
+    preview_images: List[MediaSource] = field(default_factory=list)
+    # 深度媒体本体（消息 3）：视频、原图、实况图、直播关键帧
+    media_contents: List[MediaItem] = field(default_factory=list)
+    # 专栏 / Opus 长文完整段落（消息 3 渲染为长图分页）
+    article_blocks: List[Union[TextContent, GraphicsContent]] = field(default_factory=list)
+    is_article_long_image: bool = False
+    # 转发的原动态解析结果
+    repost: Optional["ParseResult"] = None
+    # 供 AstrBot LLM 摘要使用的纯文本摘要源与图片 URL 列表
+    llm_image_urls: List[str] = field(default_factory=list)
+    extra: Dict[str, Any] = field(default_factory=dict)
 
-    @classmethod
-    def from_dict(cls, raw: Optional[Dict[str, Any]]) -> "RenderPayload":
-        if not isinstance(raw, dict):
-            return cls()
-        forward_raw = raw.get("forward")
-        forward_payload = (
-            ForwardPayload.from_dict(forward_raw)
-            if isinstance(forward_raw, dict)
-            else None
-        )
-        return cls(
-            name=str(raw.get("name", "") or ""),
-            avatar=str(raw.get("avatar", "") or ""),
-            pendant=str(raw.get("pendant", "") or ""),
-            text=str(raw.get("text", "") or ""),
-            image_urls=_to_str_list(raw.get("image_urls")),
-            qrcode=str(raw.get("qrcode", "") or ""),
-            url=str(raw.get("url", "") or ""),
-            title=str(raw.get("title", "") or ""),
-            type=str(raw.get("type", "") or ""),
-            summary=str(raw.get("summary", "") or ""),
-            uid=str(raw.get("uid", "") or ""),
-            banner=str(raw.get("banner", "") or ""),
-            forward=forward_payload,
-        )
 
-    def to_dict(self) -> Dict[str, Any]:
-        payload = {
-            "name": self.name,
-            "avatar": self.avatar,
-            "pendant": self.pendant,
-            "text": self.text,
-            "image_urls": list(self.image_urls),
-            "qrcode": self.qrcode,
-            "url": self.url,
-            "title": self.title,
-            "type": self.type,
-            "summary": self.summary,
-            "uid": self.uid,
-            "banner": self.banner,
-        }
-        if self.forward:
-            payload["forward"] = self.forward.to_dict()
-        return payload
-
-    def to_template_context(self) -> Dict[str, Any]:
-        return self.to_dict()
-
-    def to_forward_payload(self) -> ForwardPayload:
-        return ForwardPayload(
-            name=self.name,
-            avatar=self.avatar,
-            pendant=self.pendant,
-            text=self.text,
-            image_urls=list(self.image_urls),
-            qrcode=self.qrcode,
-            url=self.url,
-            title=self.title,
-            type=self.type,
-            summary=self.summary,
-            uid=self.uid,
-            banner=self.banner,
-        )
+# ==================== Subscription & Polling Models ====================
 
 
 @dataclass
@@ -207,43 +237,34 @@ class LastMatchedMessage:
 
 
 @dataclass
-class DynamicParseResult:
+class DynamicCandidate:
+    """轮询阶段通过过滤规则的一条动态候选。"""
+
     dyn_id: Optional[str] = None
-    payload: Optional[RenderPayload] = None
+    raw_item: Optional[Dict[str, Any]] = None
+    dyn_type: str = ""
+    title: str = ""
+    text: str = ""
+    url: str = ""
+    author_name: str = ""
     skipped: bool = False
     reason: str = ""
     pub_ts: int = 0
 
     @classmethod
-    def deliver(
-        cls, payload: RenderPayload, dyn_id: Optional[str], pub_ts: int = 0
-    ) -> "DynamicParseResult":
-        return cls(
-            dyn_id=dyn_id,
-            payload=payload,
-            skipped=False,
-            reason="",
-            pub_ts=max(0, _to_int(pub_ts, 0)),
-        )
-
-    @classmethod
     def skip(
         cls, dyn_id: Optional[str], reason: str, pub_ts: int = 0
-    ) -> "DynamicParseResult":
+    ) -> "DynamicCandidate":
         return cls(
             dyn_id=dyn_id,
-            payload=None,
+            raw_item=None,
             skipped=True,
             reason=reason,
             pub_ts=max(0, _to_int(pub_ts, 0)),
         )
 
-    @classmethod
-    def empty(cls) -> "DynamicParseResult":
-        return cls(dyn_id=None, payload=None, skipped=False, reason="", pub_ts=0)
-
-    def has_payload(self) -> bool:
-        return self.payload is not None
+    def has_item(self) -> bool:
+        return self.raw_item is not None and not self.skipped
 
 
 @dataclass
@@ -327,6 +348,18 @@ class SubscriptionRecord:
             for u in rm_sub_users:
                 current_users.discard(str(u))
         self.at_sub_users = list(current_users)
+
+    def copy_filter_only(self) -> "SubscriptionRecord":
+        """返回仅保留过滤与提醒规则的副本（不含水位线与运行状态），用于匹配预览和测试推送。"""
+        return SubscriptionRecord(
+            uid=self.uid,
+            filter_types=list(self.filter_types),
+            filter_regex=list(self.filter_regex),
+            include_regex=list(self.include_regex),
+            live_atall=self.live_atall,
+            at_all=self.at_all,
+            at_sub_users=list(self.at_sub_users),
+        )
 
     def record_dynamic(self, dyn_id: str, history_limit: int) -> None:
         self.last = dyn_id

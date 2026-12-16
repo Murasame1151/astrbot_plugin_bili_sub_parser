@@ -1,9 +1,9 @@
 name: astrbot_plugin_bili_sub_parser
 display_name: BiliBili 订阅解析
-short_desc: B站 UP 主动态与直播订阅监控，支持联动兼容解析插件推送。
-desc: 哔哩哔哩 UP 主动态与直播订阅监控插件，支持联动兼容解析插件解析发送视频/图文/专栏，转发与直播保留原生卡片推送。
-help: 通过 Web 订阅管理页面管理 B站 UP 主订阅、查看最近匹配消息与测试推送，或使用 /bili_sub_list、/bili_sub_test <UID> 等指令。
-version: "1.2.0"
+short_desc: 自包含 B站 UP 主动态与直播订阅监控、预览卡片与媒体解析下载插件。
+desc: 自包含的哔哩哔哩 UP 主动态与直播订阅解析插件：支持三段式独立开关推送（文字提示头与链接、B站粉纯 PIL 预览卡片、下载合并视频 MP4 与专栏长图），零跨插件联动依赖，可选只读复用其他插件 B站 Cookie。
+help: 通过 Web 订阅管理页面管理 B站 UP 主订阅、查看最近匹配消息与触发测试推送，或使用 /bili_sub_list、/bili_sub_test <UID>、/bili_login 等指令。
+version: "2.0.0"
 author: Murasame1151
 repo: https://github.com/Murasame1151/astrbot_plugin_bili_sub_parser
 social_link: https://github.com/Murasame1151
@@ -13,6 +13,7 @@ tags:
   - 订阅
   - 动态推送
   - 直播提醒
+  - 视频解析
 astrbot_version: ">=4.29.0"
 support_platforms:
   - aiocqhttp
@@ -22,4 +23,4 @@ views:
   - name: subscription-manager
     target: plugin_page
     title: 订阅管理
-    description: 集中查看、筛选和维护 Bilibili UP 主订阅规则，支持解析联动与登录态检测。
+    description: 集中查看、筛选和维护 Bilibili UP 主订阅规则，支持最近匹配预览、三段式测试推送与 Cookie 登录态检测。

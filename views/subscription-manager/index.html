@@ -25,7 +25,7 @@
     <section class="hero" aria-labelledby="page-summary">
       <div>
         <p class="eyebrow">推送规则总览</p>
-        <p>按会话管理 Bilibili UP 主订阅、动态筛选与提醒方式（视频/图文/专栏联动 parser 解析发送，转发与直播保留原生渲染）。</p>
+        <p>按会话管理 Bilibili UP 主订阅、动态筛选与提醒方式，内置 B站粉 PIL 预览卡片、视频下载合并与专栏长图分页推送。</p>
       </div>
       <div class="hero-decoration" aria-hidden="true"><span></span><span></span><span></span></div>
     </section>
@@ -37,43 +37,22 @@
       <article class="metric-card"><span class="metric-icon mint" aria-hidden="true">♧</span><div><span>提醒规则</span><strong id="stat-notifications">—</strong><small>@全体或指定用户</small></div></article>
     </section>
 
-    <section class="diagnostics-grid" aria-label="联动与凭据状态检测">
-      <article class="diag-card" aria-labelledby="parser-diag-title">
-        <div class="diag-head">
-          <div class="diag-title-group">
-            <span class="diag-icon blue" aria-hidden="true">⇄</span>
-            <h2 id="parser-diag-title">联动解析插件</h2>
-          </div>
-          <div class="diag-head-actions">
-            <span id="parser-badge" class="status-pill" role="status">读取中</span>
-            <button id="check-parser-btn" class="button button-secondary diag-button" type="button" title="重新探测已安装的兼容解析插件">重新检测</button>
-          </div>
-        </div>
-        <p id="parser-summary" class="diag-summary">正在检测已安装的兼容解析插件…</p>
-        <div id="parser-meta" class="diag-meta"></div>
-      </article>
-
+    <section class="diagnostics-grid" aria-label="B站 Cookie 与登录态诊断">
       <article class="diag-card" aria-labelledby="login-diag-title">
         <div class="diag-head">
           <div class="diag-title-group">
             <span class="diag-icon pink" aria-hidden="true">★</span>
-            <h2 id="login-diag-title">B站登录态 / Cookie</h2>
+            <h2 id="login-diag-title">B站 Cookie 与登录态诊断</h2>
           </div>
           <div class="diag-head-actions">
             <span id="login-badge" class="status-pill" role="status">读取中</span>
             <button id="check-login-btn" class="button button-primary diag-button" type="button" title="联网校验 B站 Cookie 有效性，不返回明文凭据">检测登录状态</button>
           </div>
         </div>
-        <p id="login-summary" class="diag-summary">正在读取解析插件与本插件的 B站凭据状态…</p>
+        <p id="login-summary" class="diag-summary">正在读取本插件与外部复用 Cookie 的 B站登录态…</p>
         <p id="login-active-note" class="diag-subnote" hidden></p>
         <div id="login-meta" class="diag-meta"></div>
       </article>
-    </section>
-
-    <section class="logo-settings" aria-labelledby="logo-title">
-      <div class="logo-preview-wrap"><img id="logo-preview" class="logo-preview" alt="当前渲染头像预览"></div>
-      <div class="logo-copy"><p class="eyebrow">图片渲染</p><h2 id="logo-title">原生卡片头像</h2><p>自定义直播通知与原生降级卡片中使用的头像。</p><span id="logo-status" class="logo-status" role="status">正在读取当前图片…</span></div>
-      <div class="logo-actions"><input id="logo-file" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp" aria-label="选择渲染头像图片"><button id="choose-logo" class="button button-secondary" type="button">选择图片</button><button id="upload-logo" class="button button-primary" type="button" disabled>上传并应用</button><button id="reset-logo" class="text-button" type="button" disabled>恢复默认</button><small id="logo-file-name">未选择新图片</small></div>
     </section>
 
     <section class="workspace" aria-label="订阅工作区">
@@ -85,7 +64,7 @@
       </aside>
 
       <section id="subscriptions" class="table-panel" aria-labelledby="subscriptions-title" tabindex="-1">
-        <div class="panel-heading table-heading"><div><p id="selected-session-caption" class="eyebrow">选择一个会话</p><h2 id="subscriptions-title">订阅规则</h2></div><button id="delete-session-button" class="text-button danger" type="button" disabled>清空此会话</button></div>
+        <div class="panel-heading table-heading"><div><p id="selected-session-caption" class="eyebrow">选择一个会话</p><h2 id="subscriptions-title">订阅规则</h2></div><div class="table-heading-actions"><button id="add-to-session-button" class="text-button primary" type="button" title="在此会话下快捷添加订阅" disabled>+ 在此会话添加</button><span class="action-divider" aria-hidden="true"></span><button id="delete-session-button" class="text-button danger" type="button" disabled>清空此会话</button></div></div>
         <div class="table-tools">
           <label class="search-field" for="subscription-search"><span aria-hidden="true">⌕</span><input id="subscription-search" type="search" placeholder="搜索 UID、UP 主或规则…" autocomplete="off"></label>
           <span id="result-count" class="result-count" aria-live="polite"></span>

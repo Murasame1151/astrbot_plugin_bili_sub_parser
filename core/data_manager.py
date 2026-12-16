@@ -27,7 +27,6 @@ class DataManager:
         self._save_lock = asyncio.Lock()
         self.data = self._load_data()
         self._normalize_subscriptions()
-        self._normalize_runtime_fields()
 
     def _load_data(self) -> Dict[str, Any]:
         """
@@ -74,10 +73,6 @@ class DataManager:
             for sub_user, records in self.get_all_subscriptions().items()
         }
         return payload
-
-    def _normalize_runtime_fields(self) -> None:
-        parsed_ts = int(self.data.get("last_success_sub_notify_ts", 0))
-        self.data["last_success_sub_notify_ts"] = max(parsed_ts, 0)
 
     @staticmethod
     def _write_text(path: str, content: str) -> None:
@@ -129,24 +124,15 @@ class DataManager:
     async def add_subscription(self, sub_user: str, sub_data: SubscriptionRecord):
         """为用户添加一条新的订阅。"""
         async with self._write_lock:
-            all_subs = self.get_all_subscriptions()
-            if sub_user not in all_subs:
-                all_subs[sub_user] = []
-            existing = self.get_subscription(sub_user, sub_data.uid)
-            if existing:
-                existing.last = sub_data.last
-                existing.is_live = sub_data.is_live
-                existing.filter_types = list(sub_data.filter_types)
-                existing.filter_regex = list(sub_data.filter_regex)
-                existing.include_regex = list(sub_data.include_regex)
-                existing.recent_ids = list(sub_data.recent_ids)
-                existing.live_atall = sub_data.live_atall
-                existing.last_live_start_ts = sub_data.last_live_start_ts
-                existing.at_all = sub_data.at_all
-                existing.at_sub_users = list(sub_data.at_sub_users)
-                existing.last_matched = sub_data.last_matched
+            records = self.get_all_subscriptions().setdefault(sub_user, [])
+            idx = next(
+                (i for i, sub in enumerate(records) if sub.uid == sub_data.uid),
+                None,
+            )
+            if idx is not None:
+                records[idx] = sub_data
             else:
-                all_subs[sub_user].append(sub_data)
+                records.append(sub_data)
             await self.save()
 
     async def update_subscription(
@@ -184,23 +170,13 @@ class DataManager:
         """获取保存的凭据。"""
         return self.data.get("credential")
 
-    def get_last_success_sub_notify_ts(self) -> int:
-        parsed_ts = int(self.data.get("last_success_sub_notify_ts", 0))
-        return max(parsed_ts, 0)
-
-    async def set_last_success_sub_notify_ts(self, ts: int) -> None:
-        next_ts = max(int(ts), 0)
-        if self.get_last_success_sub_notify_ts() == next_ts:
-            return
-        self.data["last_success_sub_notify_ts"] = next_ts
-        await self.save()
-
     async def set_credential(self, credential_data: Dict[str, Any] | None):
         """保存凭据。"""
         if credential_data is None:
             raise ValueError("credential_data 不能为空")
-        self.data["credential"] = credential_data
-        await self.save()
+        async with self._write_lock:
+            self.data["credential"] = credential_data
+            await self.save()
 
     async def clear_credential(self):
         """清除保存的凭据。"""
@@ -209,12 +185,13 @@ class DataManager:
                 del self.data["credential"]
                 await self.save()
 
-    async def update_last_dynamic_id(self, sub_user: str, uid: int, dyn_id: str):
-        """更新订阅的最新动态ID。"""
-        sub = self.get_subscription(sub_user, uid)
-        if sub:
-            sub.record_dynamic(dyn_id, self.recent_dynamic_cache)
-            await self.save()
+    async def record_dynamics(self, sub_user: str, uid: int, ids: list[str]) -> None:
+        async with self._write_lock:
+            sub = self.get_subscription(sub_user, uid)
+            if sub and ids:
+                for dyn_id in ids:
+                    sub.record_dynamic(dyn_id, self.recent_dynamic_cache)
+                await self.save()
 
     async def update_last_matched(
         self,
@@ -252,10 +229,11 @@ class DataManager:
 
     async def update_live_status(self, sub_user: str, uid: int, is_live: bool):
         """更新特定订阅的直播状态。"""
-        sub = self.get_subscription(sub_user, uid)
-        if sub:
-            sub.is_live = is_live
-            await self.save()
+        async with self._write_lock:
+            sub = self.get_subscription(sub_user, uid)
+            if sub:
+                sub.is_live = is_live
+                await self.save()
 
     async def remove_subscription(self, sub_user: str, uid: int) -> bool:
         """移除一条订阅。"""
@@ -286,18 +264,20 @@ class DataManager:
 
     async def remove_all_for_user(self, sid: str):
         """移除一个用户的所有订阅（用于管理员指令）。"""
-        candidate = []
-        for sub_user in self.get_all_subscriptions():
-            third = sub_user.split(":")[2]
-            if third == str(sid) or sid == sub_user:
-                candidate.append(sub_user)
+        async with self._write_lock:
+            candidate = []
+            for sub_user in self.get_all_subscriptions():
+                parts = sub_user.split(":")
+                third = parts[2] if len(parts) > 2 else ""
+                if third == str(sid) or sid == sub_user:
+                    candidate.append(sub_user)
 
-        if not candidate:
-            return "未找到订阅"
+            if not candidate:
+                return "未找到订阅"
 
-        if len(candidate) == 1:
-            self.data["bili_sub_list"].pop(candidate[0])
-            await self.save()
-            return f"删除 {sid} 订阅成功"
+            if len(candidate) == 1:
+                self.data["bili_sub_list"].pop(candidate[0])
+                await self.save()
+                return f"删除 {sid} 订阅成功"
 
-        return "找到多个订阅者: " + ", ".join(candidate)
+            return "找到多个订阅者: " + ", ".join(candidate)
