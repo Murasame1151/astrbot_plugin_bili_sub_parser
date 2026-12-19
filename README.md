@@ -16,6 +16,43 @@
 
 ---
 
+## 效果预览
+
+### Web 订阅管理页面
+
+> 支持按会话可视化增删改查订阅规则、查看 UP 主最近一条符合条件的消息与发布时间、一键测试三段式推送，以及实时诊断 B站 Cookie 登录态。
+
+<p align="center">
+  <img src="docs/images/preview-webui.webp" width="92%" alt="Web 订阅管理页面预览" />
+</p>
+
+### B站粉 PIL 预览卡片与专栏长图
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/preview-card-video.webp" width="380" alt="投稿视频预览卡片" /><br />
+      <sub><b>投稿视频预览卡片</b>（高清封面、播放图标、时长、简介与粉色二维码）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/preview-card-dynamic.webp" width="380" alt="转发与图文动态预览卡片" /><br />
+      <sub><b>转发 / 图文动态预览卡片</b>（嵌套原动态灰框与 1~9 宫格多图预览）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/preview-card-live.webp" width="380" alt="直播开播预览卡片" /><br />
+      <sub><b>直播开播预览卡片</b>（直播状态徽章、分区标签与实时封面）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/preview-article-long.webp" width="380" alt="专栏全文长图渲染预览" /><br />
+      <sub><b>专栏 / Opus 全文长图</b>（按段落与插图顺序渲染，超 16000px 智能分页）</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## 核心特性
 
 ### 1. 三段式可独立开关推送（互不阻塞）
@@ -77,7 +114,7 @@
 
 | 分组 | 包含配置项 | 说明 |
 | --- | --- | --- |
-| **推送与订阅** (`push_sub_settings`) | `push_header`、`push_preview_card`、`push_parsed_media`、`split_long_images`、`forward_threshold`、`interval_secs`、`task_gap_secs`、`startup_catchup_minutes`、`dynamic_limit`、`recent_dynamic_cache`、`render_cache_limit` | 三段式推送开关、16000px 长图智能分页、QQ 合并转发阈值（默认 `4`）、轮询周期（`300s`/`20s`）、启动离线补推回溯时长与多会话缓存上限 |
+| **推送与订阅** (`push_sub_settings`) | `push_header`、`push_preview_card`、`push_parsed_media`、`split_long_images`、`forward_threshold`、`interval_secs`、`task_gap_secs`、`startup_catchup_minutes`、`dynamic_limit`、`recent_dynamic_cache`、`render_cache_limit` | 三段式推送开关、16000px 长图智能分页、QQ 合并转发阈值（默认 `3`）、轮询周期（`300s`/`20s`）、启动离线补推回溯时长与多会话缓存上限 |
 | **解析与下载** (`bilibili_parse_settings`) | `video_quality`、`video_codec_list`、`block_pcdn`、`source_max_minute`、`source_max_size`、`download_timeout`、`download_retry_times` | 视频最高画质（`720P`）、编码优先级（`AVC/HEV/AV1`）、屏蔽 PCDN、时长/体积上限（`10` 分钟 / `100` MB）、超时与重试 |
 | **凭据与网络** (`auth_network_settings`) | `reuse_external_cookie`、`sessdata`、`proxy` | 只读复用其他插件 B站 Cookie（默认开启）、兜底 `sessdata` 与请求/下载代理地址 |
 | **AI 摘要** (`ai_summary_settings`) | `enable_ai_summary`、`ai_summary_provider_id`、`ai_summary_prompt` | AstrBot LLM AI 摘要（支持模型下拉选择与自定义提示词） |
